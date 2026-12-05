@@ -98,14 +98,27 @@ export function applyDockVisibility(hidden: boolean): void {
   }
 }
 
-/** Folder screenshots are saved to: the one chosen, else Pictures/Slack */
+/*
+ * Where each kind of file goes on its own: the folder the user chose, else one
+ * inside the app's data folder. The defaults stay away from Pictures and
+ * Documents on purpose: those are TCC-protected on macOS, so a save into them
+ * raises 「Slack 想访问你的文稿文件夹」 the first time and ties the app to a
+ * permission a real Slack does not ask for.
+ */
+
+/** Folder screenshots are saved to */
 export function screenshotSaveDir(): string {
-  return settings.screenshotDir || join(app.getPath('pictures'), 'Slack')
+  return settings.screenshotDir || join(app.getPath('userData'), 'screenshots')
 }
 
-/** Folder 对话模式's records are saved to: the one chosen, else Documents/Slack */
+/** Folder 对话模式's records are saved to */
 export function conversationSaveDir(): string {
-  return settings.conversationSaveDir || join(app.getPath('documents'), 'Slack')
+  return settings.conversationSaveDir || join(app.getPath('userData'), 'conversations')
+}
+
+/** Folder a finished answer's code block is saved to */
+export function codeSaveDir(): string {
+  return settings.codeSaveDir || join(app.getPath('userData'), 'code')
 }
 
 /**
@@ -135,7 +148,7 @@ async function pickDirectory(title: string, current: string): Promise<string | n
 }
 
 ipcMain.handle('selectScreenshotDir', () => pickDirectory('选择截图保存目录', screenshotSaveDir()))
-ipcMain.handle('selectCodeDir', () => pickDirectory('选择代码保存目录', settings.codeSaveDir))
+ipcMain.handle('selectCodeDir', () => pickDirectory('选择代码保存目录', codeSaveDir()))
 ipcMain.handle('selectConversationDir', () =>
   pickDirectory('选择对话记录保存目录', conversationSaveDir())
 )
@@ -181,7 +194,7 @@ export const settings = {
   conversationIgnoreWords: '',
   /** 对话模式: keep each conversation as a Markdown file, see save-conversation.ts */
   conversationAutoSave: false,
-  /** Where the conversations go; blank means Documents/Slack */
+  /** Where the conversations go; blank means the app's data folder, see conversationSaveDir() */
   conversationSaveDir: '',
   /**
    * The overlay toolbar's window exists only while this is on, see

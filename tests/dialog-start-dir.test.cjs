@@ -49,7 +49,7 @@ test('a file dialog opens at the folder, else its nearest existing parent', () =
 test('the folder pickers open at the folder in use, the default one included', () =>
   withTempDir(async (root) => {
     const { settings, dialogCalls, handlers } = loadSettings(root)
-    const chosen = path.join(root, 'code')
+    const chosen = path.join(root, 'saved-code')
     fs.mkdirSync(chosen)
     settings.codeSaveDir = chosen
     assert.equal(await handlers.get('selectCodeDir')(), null)
@@ -57,12 +57,31 @@ test('the folder pickers open at the folder in use, the default one included', (
 
     // Nothing chosen: the default folder, or the part of it that exists
     settings.screenshotDir = ''
-    fs.mkdirSync(path.join(root, 'pictures'))
+    fs.mkdirSync(path.join(root, 'userData', 'screenshots'), { recursive: true })
     await handlers.get('selectScreenshotDir')()
-    assert.equal(dialogCalls.at(-1).defaultPath, path.join(root, 'pictures'))
+    assert.equal(dialogCalls.at(-1).defaultPath, path.join(root, 'userData', 'screenshots'))
 
     settings.conversationSaveDir = ''
-    fs.mkdirSync(path.join(root, 'documents', 'Slack'), { recursive: true })
+    fs.mkdirSync(path.join(root, 'userData', 'conversations'), { recursive: true })
     await handlers.get('selectConversationDir')()
-    assert.equal(dialogCalls.at(-1).defaultPath, path.join(root, 'documents', 'Slack'))
+    assert.equal(dialogCalls.at(-1).defaultPath, path.join(root, 'userData', 'conversations'))
+
+    settings.codeSaveDir = ''
+    fs.mkdirSync(path.join(root, 'userData', 'code'), { recursive: true })
+    await handlers.get('selectCodeDir')()
+    assert.equal(dialogCalls.at(-1).defaultPath, path.join(root, 'userData', 'code'))
+  }))
+
+// 文稿、图片、下载是 macOS 的受保护目录: 往那里存东西会弹 TCC 授权，和真 Slack 不一样
+test('every default save folder stays inside the app data folder', () =>
+  withTempDir((root) => {
+    const { settings, screenshotSaveDir, conversationSaveDir, codeSaveDir } = loadSettings(root)
+    const userData = path.join(root, 'userData')
+    assert.equal(screenshotSaveDir(), path.join(userData, 'screenshots'))
+    assert.equal(conversationSaveDir(), path.join(userData, 'conversations'))
+    assert.equal(codeSaveDir(), path.join(userData, 'code'))
+
+    // 用户自己选的目录照旧生效
+    settings.screenshotDir = path.join(root, 'pictures')
+    assert.equal(screenshotSaveDir(), path.join(root, 'pictures'))
   }))

@@ -376,7 +376,7 @@ interface Settings {
   conversationTranscriptHidden: boolean
   /** 对话模式: 把每段对话自动保存为 Markdown 文件 */
   conversationAutoSave: boolean
-  /** 对话记录保存目录；为空时用 文档/Slack */
+  /** 对话记录保存目录；为空时用应用数据目录下的 conversations */
   conversationSaveDir: string
 }
 

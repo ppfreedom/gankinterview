@@ -427,7 +427,7 @@ For use with 手机同步: the answer is read on the phone, so the desktop keeps
 - Rolling memo (`updateMemo()`): what falls out of that window is not lost. After each finished sentence, everything but the latest 8 sentences / 600 chars (`MEMO_KEEP`), and never half a card or one still streaming, is folded by the conversation profile's model, in batches of at least 4 sentences or 300 chars (`MEMO_BATCH`), into a ≤800-char memo of four sections (questions asked, what the other side revealed, what the hints already claimed, what they care about; `MEMO_SYSTEM`). It runs beside the hints, never in their way; a hint whose sentences come after it gets it as 【更早对话的备忘】 so a later 「回到你刚才说的…」 stays consistent. A failed fold is retried 30s later, a clear drops it
 - Prewarm (`startKeepWarm()`): starting to listen sends the conversation system prompt (资料库, then the scene: the prefix every hint shares) with a one-word message and cuts it off at the first chunk (`getPrewarmStream`), so the platform has the prefix cached for the first hint. While listening it is resent after 4 minutes without a request (`PREWARM_IDLE`), about as long as platforms keep it
 - The preset prompts ask for 「（无需回应）」 (`NO_REPLY`) when nothing needs an answer; the page dims those cards
-- 「保存对话记录到本地」 (`conversationAutoSave`, off by default): `save-conversation.ts` writes the whole conversation as Markdown to `对话记录_<start time>.md` in `conversationSaveDir` (blank = Documents/Shiping), rewritten 1.5s after a change. A clear starts a new file, a pending save is flushed on clear and (synchronously) on `will-quit`, and turning it on mid-conversation saves what is there through `onSettingsChanged()`. Failed / withdrawn / 「（无需回应）」 hints are left out
+- 「保存对话记录到本地」 (`conversationAutoSave`, off by default): `save-conversation.ts` writes the whole conversation as Markdown to `对话记录_<start time>.md` in `conversationSaveDir` (blank = `conversations` inside the app's data folder), rewritten 1.5s after a change. A clear starts a new file, a pending save is flushed on clear and (synchronously) on `will-quit`, and turning it on mid-conversation saves what is there through `onSettingsChanged()`. Failed / withdrawn / 「（无需回应）」 hints are left out
 
 ### 资料库 (Knowledge)
 
@@ -521,9 +521,17 @@ What the mode pages show, mirrored to a phone's browser, with a row of buttons t
 
 The app is a fork of 识屏 Shiping, presenting itself as Slack instead (name, icon, bundle id `com.tinyspeck.slackmacgap`). Real Slack is Electron too, so the helper process names match; the icon and English window titles follow suit. Deliberate departures from upstream:
 
-- `app-identity.ts` (imported first by `index.ts`) moves userData to `Application Support/Slack Desktop`: real Slack is Electron and owns `…/Slack`, and sharing the folder would mix both apps' localStorage and caches. It runs before the single-instance lock, which is keyed on that folder
-- zustand `persist` keys are `slack-settings` / `slack-shortcuts`, the AI session partition is `slack-api-*`, saved screenshots and conversations default to `Pictures/Slack` and `Documents/Slack`
-- No migration code: this is a fresh app, not an upgrade of Shiping or of the earlier 截屏解题助手
+- `app-identity.ts` (imported first by `index.ts`) sets userData to `Application Support/Slack`, the folder real Slack owns: a folder of its own (`Slack Desktop` was one) would be visible next to it and give the app away, and compatibility with a real Slack install is not wanted (the user is told not to install Slack). Its localStorage and caches therefore sit in Slack's folder. It runs before the single-instance lock, which is keyed on that folder
+- zustand `persist` keys are `slack-settings` / `slack-shortcuts`, the AI session partition is `slack-api-*`
+- Saved screenshots / conversations / code default to `screenshots` / `conversations` / `code` inside that data folder (`screenshotSaveDir()` / `conversationSaveDir()` / `codeSaveDir()` in `settings.ts`), never to `Pictures` or `Documents`: those are TCC-protected on macOS, so a save into them raises 「Slack 想访问你的文稿文件夹」 and adds a permission real Slack does not ask for. A folder the user picks is still used as is
+- No migration code: this is a fresh app, not an upgrade of Shiping or of the earlier 截屏解题助手. The data folder moved from `Slack Desktop` once, without code to carry it over; to keep the old settings, move it by hand while the app is closed:
+
+  ```bash
+  # macOS
+  mv "$HOME/Library/Application Support/Slack Desktop" "$HOME/Library/Application Support/Slack"
+  ```
+
+  (Windows: `mv "%APPDATA%\Slack Desktop" "%APPDATA%\Slack"` in PowerShell.) Files already saved under `Pictures/Slack` and `Documents/Slack` stay where they are and can be moved into the new data folder.
 - `README.md` and `docs/` are gitignored and kept locally, so a public clone shows only the code
 - Upstream's wiki and issue links stay in the help page; `auto-updater` and `publish` point at `ppfreedom/gankinterview`
 - The macOS build is signed with this fork's own self-signed certificate; see macOS Signing. `ALLOW_AD_HOC_MAC_SIGNING=1` still forces ad-hoc, for a quick local package

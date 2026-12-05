@@ -261,7 +261,7 @@ export function ConversationSection({
           {conversationAutoSave && (
             <SaveDirField
               dir={conversationSaveDir}
-              placeholder="默认: 文档/Slack"
+              placeholder="默认: 应用数据目录/conversations"
               pick={window.api.selectConversationDir}
               onChange={(dir) => updateSetting('conversationSaveDir', dir)}
             />

@@ -1,7 +1,7 @@
 import { clipboard } from 'electron'
 import { mkdir, open } from 'node:fs/promises'
 import { join, basename } from 'node:path'
-import { settings, type ClipboardContent } from './settings'
+import { codeSaveDir, settings, type ClipboardContent } from './settings'
 
 /**
  * Base name used when the user leaves the setting blank.
@@ -322,12 +322,12 @@ export async function copyAnswerManually(answer: string): Promise<ManualCopyResu
  * just ends the attempt without disturbing the user.
  */
 export async function saveCodeToDisk(answer: string): Promise<void> {
-  if (!settings.codeAutoSave || !settings.codeSaveDir) return
+  if (!settings.codeAutoSave) return
 
   const block = pickCodeBlock(answer)
   if (!block) return
 
-  const dir = settings.codeSaveDir
+  const dir = codeSaveDir()
   try {
     await mkdir(dir, { recursive: true })
     const baseName = sanitizeBaseName(settings.codeFileBaseName)

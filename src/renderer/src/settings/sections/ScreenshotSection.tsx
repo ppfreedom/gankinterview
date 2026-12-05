@@ -106,7 +106,7 @@ export function ScreenshotSection({
           {screenshotAutoSave && (
             <SaveDirField
               dir={screenshotDir}
-              placeholder="默认: 图片/Slack"
+              placeholder="默认: 应用数据目录/screenshots"
               pick={window.api.selectScreenshotDir}
               onChange={(dir) => updateSetting('screenshotDir', dir)}
             />
@@ -163,7 +163,7 @@ export function ScreenshotSection({
             <>
               <SaveDirField
                 dir={codeSaveDir}
-                placeholder="未选择目录（未选择时不会保存）"
+                placeholder="默认: 应用数据目录/code"
                 pick={window.api.selectCodeDir}
                 onChange={(dir) => updateSetting('codeSaveDir', dir)}
               />
