@@ -9,8 +9,8 @@
 // `identifier "com.electron.app" and certificate leaf = H"<SHA_1>"`, stays the same across
 // releases as long as the certificate does.
 //
-// CI imports the certificate into a keychain and passes it as MAC_SIGN_KEYCHAIN. Elsewhere
-// the certificate is looked up in the default keychains, else the app is signed ad-hoc.
+// CI releases require the configured certificate. Internal artifact jobs can
+// explicitly opt into ad-hoc signing without importing any signing secrets.
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 
@@ -29,8 +29,9 @@ export default async function afterPack(context) {
 
   const appPath = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)
   const keychain = process.env.MAC_SIGN_KEYCHAIN
-  let identity = CERT_SHA1
-  if (!hasCertificate(keychain)) {
+  const adHocBuild = process.env.ALLOW_AD_HOC_MAC_SIGNING === '1'
+  let identity = adHocBuild ? '-' : CERT_SHA1
+  if (!adHocBuild && !hasCertificate(keychain)) {
     if (process.env.CI) {
       throw new Error(
         `Signing certificate ${CERT_SHA1} not found, the macOS release must not ship without it`

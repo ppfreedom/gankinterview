@@ -1,0 +1,49 @@
+name: Build macOS arm64
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Type check and build
+        run: npm run build
+
+      - name: Package internal test DMG
+        run: npx --no-install electron-builder --mac dmg --arm64 --publish never
+        env:
+          ALLOW_AD_HOC_MAC_SIGNING: '1'
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v7
+        with:
+          name: gankinterview-mac-arm64-${{ github.run_number }}
+          path: dist/*.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
