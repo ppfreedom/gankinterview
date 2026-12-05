@@ -19,7 +19,7 @@ export function getProxySession(value: unknown): Promise<Session> {
   let pending = sessions.get(key)
   if (!pending) {
     const id = createHash('sha256').update(key).digest('hex')
-    const ses = session.fromPartition(`shiping-api-${id}`, { cache: false })
+    const ses = session.fromPartition(`slack-api-${id}`, { cache: false })
     pending = ses
       .setProxy(
         proxy.mode === 'custom'

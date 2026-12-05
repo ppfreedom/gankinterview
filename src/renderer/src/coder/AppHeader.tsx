@@ -105,7 +105,7 @@ export function AppHeader({ mode }: { mode: AppMode }) {
         {!hideQuit && (
           <Button
             variant="ghost"
-            aria-label="退出识屏"
+            aria-label="退出Slack"
             className="size-8 cursor-pointer hover:opacity-50 hover:text-red-500"
             onClick={() => window.close()}
           >

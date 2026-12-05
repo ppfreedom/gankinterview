@@ -97,7 +97,7 @@ function createToolbarWindow(parent: BrowserWindow): void {
     visibleOnFullScreen: true,
     skipTransformProcessType: true
   })
-  registerStealthWindow(window, '识屏 · 悬浮工具条')
+  registerStealthWindow(window, 'Slack · 悬浮工具条')
   // Turned on while the main page is up, it shows once it has something to show
   window.once('ready-to-show', showToolbar)
   window.on('closed', () => {

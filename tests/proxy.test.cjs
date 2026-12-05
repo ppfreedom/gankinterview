@@ -322,7 +322,7 @@ test('model list requests use the configured API transport', async () => {
 test('old settings default to system proxy and custom settings survive a restart', () => {
   const saved = new Map([
     [
-      'interview-coder-settings',
+      'slack-settings',
       JSON.stringify({
         version: 8,
         state: { apiKey: 'fixture-existing-key', apiBaseURL: 'https://example.com/v1' }

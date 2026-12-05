@@ -52,7 +52,7 @@ export default function HelpPage() {
         <HelpSection Icon={Info} title="简介" description={appVersion && `当前版本 v${appVersion}`}>
           <UpdateNotice />
           <p className="text-gray-700">
-            欢迎使用识屏（原「截屏解题助手」）！屏幕上的题目、代码、报错、图表、外文资料，
+            欢迎使用Slack（原「截屏解题助手」）！屏幕上的题目、代码、报错、图表、外文资料，
             按下快捷键截图，AI 就会理解屏幕内容并给出解答。 您可以访问本项目{' '}
             <a
               href="https://github.com/ooboqoo/shiping/wiki"

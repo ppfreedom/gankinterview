@@ -2,7 +2,7 @@ import type { AppMode } from './api-profile'
 
 /**
  * 外部知识库: a retrieval service the user runs, asked for the passages that
- * fit each request. Shiping only speaks the protocol of Dify's External
+ * fit each request. Slack only speaks the protocol of Dify's External
  * Knowledge API (`POST {url}/retrieval`), so building and indexing the
  * material stays with whatever the user chose to run.
  */

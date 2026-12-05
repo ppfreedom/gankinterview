@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-**识屏 Shiping** (package `shiping`; called 截屏解题助手 / interview-coder-cn until 2026-10, see Legacy Name) is a desktop application that captures screenshots of whatever is on screen (coding challenges, exam questions, code, error messages, charts, foreign-language text, or anything else) and uses AI (vision models) to answer about it in real-time. The window is invisible to screen-sharing software, so it stays usable while the screen is shared.
+**Slack** (package `slack`; upstream is 识屏 Shiping, see Branding) is a desktop application that captures screenshots of whatever is on screen (coding challenges, exam questions, code, error messages, charts, foreign-language text, or anything else) and uses AI (vision models) to answer about it in real-time. The window is invisible to screen-sharing software, so it stays usable while the screen is shared.
 
 Key capabilities:
 
@@ -39,7 +39,7 @@ Key capabilities:
 src/
 ├── main/                    # Electron main process
 │   ├── index.ts             # App entry: lifecycle, error handling, app.whenReady()
-│   ├── legacy-name.ts       # Imported first: moves the userData folder named after the old package name
+│   ├── app-identity.ts      # Imported first: sets the userData folder before the instance lock name
 │   ├── single-instance.ts   # Single-instance lock (`requestSingleInstanceLock`) and restoring the existing window on relaunch
 │   ├── main-window.ts       # BrowserWindow creation (frameless, transparent, always-on-top)
 │   ├── toolbar-window.ts    # Overlay toolbar window: bounds/visibility/opacity glued to main window, width from its buttons
@@ -512,23 +512,23 @@ What the mode pages show, mirrored to a phone's browser, with a row of buttons t
 - macOS: no Apple signature (see macOS Signing), and Squirrel.Mac was never tried with it. Main requests github.com/…/releases/latest/download/latest.yml with `net.request` (system proxy) and reads the tag from where it redirects (`…/releases/download/<tag>/…`, whether the release has the file or not), following the extra hop a renamed repository adds, and the card links to the release page. It then downloads the file without reading it, so `latest.yml`'s download count counts the checks of both platforms; v3.4.0 and earlier read `releases/latest` instead and are not counted. v3.3.0 stops at the rename's hop, so its macOS users get no notice once the repository is renamed. Not the REST API: its 60 unauthenticated requests an hour per IP run out on a shared proxy exit
 - Both follow Latest only, never a pre-release: a release reaches users once it is promoted to Latest. A failed check stays silent
 
-### Legacy Name
+### Branding
 
-The app was renamed from 截屏解题助手 (`interview-coder-cn`) to 识屏 (`shiping`) in 2026-10. A few things keep the old name, because changing them would cost every existing user something:
+The app is a fork of 识屏 Shiping, presenting itself as Slack instead (name, icon, bundle id `com.tinyspeck.slackmacgap`). Real Slack is Electron too, so the helper process names match; the icon and English window titles follow suit. Deliberate departures from upstream:
 
-- `appId` (`com.electron.app`): macOS TCC grants and the Windows installer's upgrade-in-place (its GUID) both key on it
-- The macOS signing certificate's name (see macOS Signing): a new certificate means a new grant
-- The zustand `persist` keys `interview-coder-settings` / `interview-coder-shortcuts`: localStorage is looked up by them
-- Electron names userData after the package (`app.name`), so `legacy-name.ts` renames the old `interview-coder-cn` folder on the first start under the new name, before anything opens it; if the rename fails, the old folder is used in place. It also deletes the old Windows updater cache (`%LOCALAPPDATA%/interview-coder-cn-updater`, which keeps a whole installer)
-- A Windows install upgraded in place stays in its old folder (`Programs/interview-coder-cn`): the NSIS installer reuses the registered `InstallLocation`
-- GitHub redirects the old repository URL, which keeps old clients' update checks working, as long as no new repository takes the old name
+- `app-identity.ts` (imported first by `index.ts`) moves userData to `Application Support/Slack Desktop`: real Slack is Electron and owns `…/Slack`, and sharing the folder would mix both apps' localStorage and caches. It runs before the single-instance lock, which is keyed on that folder
+- zustand `persist` keys are `slack-settings` / `slack-shortcuts`, the AI session partition is `slack-api-*`, saved screenshots and conversations default to `Pictures/Slack` and `Documents/Slack`
+- No migration code: this is a fresh app, not an upgrade of Shiping or of the earlier 截屏解题助手
+- `README.md` and `docs/` are gitignored and kept locally, so a public clone shows only the code
+- Upstream's wiki and issue links stay in the help page; `auto-updater` and `publish` point at `ppfreedom/gankinterview`
+- The macOS build is ad-hoc signed (`ALLOW_AD_HOC_MAC_SIGNING=1` in CI) until a certificate exists here; see macOS Signing
 
 ### macOS Signing
 
-`build/after-pack.mjs` signs the macOS app with a self-signed certificate (`Interview Coder CN`, named before the rename; SHA-1 in `CERT_SHA1`). electron-builder's own signing is off (`mac.identity: null`): it only takes a certificate macOS trusts:
+`build/after-pack.mjs` signs the macOS app with a self-signed certificate (upstream's `Interview Coder CN`; SHA-1 in `CERT_SHA1`). electron-builder's own signing is off (`mac.identity: null`): it only takes a certificate macOS trusts:
 
 - The signature is what makes system audio work, not only a Gatekeeper matter. Without one bound to the bundle (Electron's linker signature only), TCC identifies the app by its executable path when a helper asks on its behalf, so the audio service is refused the screen capture behind system audio while screenshots, taken in the main process, work (#104)
-- The certificate keeps the designated requirement (`identifier "com.electron.app" and certificate leaf = H"…"`) the same across releases, so a user grants 屏幕与系统音频录制 once. An ad-hoc signature would tie it to each build's hash. A new certificate or a new `appId` makes every user grant it again
+- The certificate keeps the designated requirement (`identifier "com.tinyspeck.slackmacgap" and certificate leaf = H"…"`) the same across releases, so a user grants 屏幕与系统音频录制 once. An ad-hoc signature would tie it to each build's hash. A new certificate or a new `appId` makes every user grant it again
 - CI imports the certificate from the `MAC_CERT_P12_BASE64` / `MAC_CERT_PASSWORD` secrets into a temporary keychain (`MAC_SIGN_KEYCHAIN`), which must be on the user search list: codesign on macOS 26 finds no identity elsewhere, `--keychain` or not. The build fails without the certificate; a local build without it is signed ad-hoc
 - To see what TCC decides: `log stream --predicate 'subsystem == "com.apple.TCC" OR process == "replayd"'`, then `AUTHREQ_SUBJECT` / `AUTHREQ_RESULT` for the process in question
 

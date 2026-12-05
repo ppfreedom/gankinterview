@@ -37,8 +37,8 @@ test('settings toggle applies to all windows, survives restore, and reaches late
   const { settings } = load('src/main/settings.ts', mocks, cache)
   const main = new Window()
   const toolbar = new Window()
-  privacy.registerStealthWindow(main, '识屏 Shiping', true)
-  privacy.registerStealthWindow(toolbar, '识屏 · 悬浮工具条')
+  privacy.registerStealthWindow(main, 'Slack', true)
+  privacy.registerStealthWindow(toolbar, 'Slack · 悬浮工具条')
   assert.equal(settings.stealthEnabled, true)
   assert.equal(main.protection.at(-1), true)
   assert.equal(toolbar.protection.at(-1), true)
@@ -49,7 +49,7 @@ test('settings toggle applies to all windows, survives restore, and reaches late
   assert.equal(settings.stealthEnabled, false)
   assert.equal(main.protection.at(-1), false)
   assert.equal(toolbar.protection.at(-1), false)
-  assert.equal(main.title, '识屏 Shiping')
+  assert.equal(main.title, 'Slack')
   assert.equal(main.skipTaskbar, false)
   if (process.platform === 'darwin') assert.equal(main.hiddenInMissionControl, false)
 
@@ -57,13 +57,13 @@ test('settings toggle applies to all windows, survives restore, and reaches late
   privacy.applyContentProtection(main, true)
   assert.equal(main.protection.at(-1), false)
   const picker = new Window()
-  privacy.registerStealthWindow(picker, '识屏 · 框选区域')
+  privacy.registerStealthWindow(picker, 'Slack · 框选区域')
   assert.equal(picker.protection.at(-1), false)
-  assert.equal(picker.title, '识屏 · 框选区域')
+  assert.equal(picker.title, 'Slack · 框选区域')
   let prevented = false
   picker.emit('page-title-updated', { preventDefault: () => (prevented = true) })
   assert.equal(prevented, true)
-  assert.equal(picker.title, '识屏 · 框选区域')
+  assert.equal(picker.title, 'Slack · 框选区域')
 
   picker.destroyed = true
   picker.emit('closed')
@@ -129,7 +129,7 @@ test('mini bar follows stealth changes before creation and after hiding and show
   bar.showMiniBar([100, 100])
   const mini = created.at(-1)
   assert.equal(mini.protection.at(-1), false)
-  assert.equal(mini.title, '识屏 · 极简悬浮条')
+  assert.equal(mini.title, 'Slack · 极简悬浮条')
   // Counted as shown at once, so its keys are held; on screen once painted
   assert.equal(bar.isMiniBarVisible(), true)
   assert.equal(!!mini.isVisible(), false)
@@ -145,7 +145,7 @@ test('mini bar follows stealth changes before creation and after hiding and show
   assert.equal(created.length, 1)
   assert.equal(mini.isVisible(), true)
   assert.equal(mini.protection.at(-1), false)
-  assert.equal(mini.title, '识屏 · 极简悬浮条')
+  assert.equal(mini.title, 'Slack · 极简悬浮条')
   bar.hideMiniBar()
   assert.equal(bar.isMiniBarVisible(), false)
 })
@@ -272,7 +272,7 @@ test('showMiniBar with afterAppHide waits for app.isHidden() and cancels if hidd
 
 test('existing installations default to stealth on and a saved opt-out survives restart', () => {
   const saved = new Map([
-    ['interview-coder-settings', JSON.stringify({ version: 8, state: { hideDockIcon: true } })]
+    ['slack-settings', JSON.stringify({ version: 8, state: { hideDockIcon: true } })]
   ])
   global.localStorage = {
     getItem: (key) => saved.get(key) ?? null,

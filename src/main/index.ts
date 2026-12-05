@@ -1,5 +1,5 @@
 import 'dotenv/config'
-import './legacy-name'
+import './app-identity'
 import { app, desktopCapturer, globalShortcut, session } from 'electron'
 
 type AbortLikeError = {
@@ -43,8 +43,8 @@ import { initAutoUpdater } from './auto-updater'
 import { applyDockVisibility } from './settings'
 import { ensureSingleInstance, restoreExistingWindow } from './single-instance'
 
-// The lock is keyed on the userData folder, which legacy-name may have moved
-// or redirected: it must be taken after that import, and before anything opens it
+// The lock is keyed on the userData folder, which app-identity sets: it must be
+// taken after that import, and before anything opens it
 const hasSingleInstanceLock = ensureSingleInstance(() => {
   restoreExistingWindow(global.mainWindow, revealMainWindow)
 })

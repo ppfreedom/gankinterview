@@ -118,7 +118,7 @@ function ensureMiniBarWindow(): BrowserWindow | null {
     visibleOnFullScreen: true,
     skipTransformProcessType: true
   })
-  registerStealthWindow(window, '识屏 · 极简悬浮条')
+  registerStealthWindow(window, 'Slack · 极简悬浮条')
   // Shown before its page painted: it appears now, unless hidden again meanwhile
   // or still waiting for macOS's `app.hide()` to finish
   window.once('ready-to-show', () => {

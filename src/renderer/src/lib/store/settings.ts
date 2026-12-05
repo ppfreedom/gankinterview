@@ -376,7 +376,7 @@ interface Settings {
   conversationTranscriptHidden: boolean
   /** 对话模式: 把每段对话自动保存为 Markdown 文件 */
   conversationAutoSave: boolean
-  /** 对话记录保存目录；为空时用 文档/Shiping */
+  /** 对话记录保存目录；为空时用 文档/Slack */
   conversationSaveDir: string
 }
 
@@ -858,8 +858,8 @@ export const useSettingsStore = create<SettingsStore>()(
       }
     }),
     {
-      // From before the rename to 识屏; a new key would lose everyone's settings
-      name: 'interview-coder-settings',
+      // From before the rename to Slack; a new key would lose everyone's settings
+      name: 'slack-settings',
       version: 8,
       migrate: (persisted, version) => {
         const state = persisted as Partial<Settings>

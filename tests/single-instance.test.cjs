@@ -96,13 +96,13 @@ test('restoreExistingWindow restores minimized windows and skips missing or dest
   assert.deepEqual(events, ['reveal'])
 })
 
-test('main entry acquires single-instance lock after legacy-name migration and before whenReady', () => {
+test('main entry sets the userData folder, takes the lock, then calls whenReady', () => {
   const indexSource = fs.readFileSync(path.resolve(__dirname, '../src/main/index.ts'), 'utf8')
-  const legacyImport = indexSource.indexOf("import './legacy-name'")
+  const identityImport = indexSource.indexOf("import './app-identity'")
   const lockCall = indexSource.indexOf('ensureSingleInstance(')
   const whenReady = indexSource.indexOf('app.whenReady()')
 
-  assert.ok(legacyImport >= 0, 'legacy-name import should exist')
-  assert.ok(lockCall > legacyImport, 'single-instance lock must run after legacy-name migration')
+  assert.ok(identityImport >= 0, 'app-identity import should exist')
+  assert.ok(lockCall > identityImport, 'single-instance lock must run after userData is set')
   assert.ok(whenReady > lockCall, 'app.whenReady() must be guarded by the single-instance lock')
 })

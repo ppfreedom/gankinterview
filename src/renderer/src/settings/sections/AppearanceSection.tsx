@@ -21,9 +21,9 @@ const trayIconPlace = isMac ? '屏幕顶部状态栏' : '任务栏右下角'
 /** What still quits the app once the title bar's ✕ is hidden, on this platform with these settings */
 function quitWaysNote(hideTrayIcon: boolean, hideDockIcon: boolean): string {
   const ways = [
-    !hideTrayIcon && `${trayIconPlace}图标右键选「退出识屏」`,
+    !hideTrayIcon && `${trayIconPlace}图标右键选「退出Slack」`,
     isMac && !hideDockIcon && '程序坞图标右键选「退出」',
-    `点一下识屏窗口再按 ${isMac ? 'Cmd+Q' : 'Alt+F4'}`
+    `点一下Slack窗口再按 ${isMac ? 'Cmd+Q' : 'Alt+F4'}`
   ].filter(Boolean)
   const last = ways.pop()
   const list = ways.length > 0 ? `${ways.join('、')}，或${last}` : last
@@ -190,7 +190,7 @@ export function AppearanceSection() {
             <p className="-mt-2 flex items-start gap-2 rounded-lg border border-amber-600/40 bg-amber-100/80 px-3 py-2 text-xs leading-relaxed text-amber-900">
               <TriangleAlert className="mt-px h-3.5 w-3.5 shrink-0" />
               <span>
-                识屏只提供隐身的能力，不保证在你的环境里一定有效。换电脑、升级识屏或系统、换会议软件都可能让它失效，
+                Slack只提供隐身的能力，不保证在你的环境里一定有效。换电脑、升级Slack或系统、换会议软件都可能让它失效，
                 <strong className="font-semibold">需要依赖它时，请每次都先实际测试一遍</strong>
                 ，方法见「帮助 → 常见问题」
               </span>
@@ -221,7 +221,7 @@ export function AppearanceSection() {
             />
           </Field>
           <p className="text-xs font-light leading-relaxed">
-            图片和语音仅发送到您配置的 AI 或语音识别平台，不经过识屏的服务器。
+            图片和语音仅发送到您配置的 AI 或语音识别平台，不经过Slack的服务器。
           </p>
         </div>
       </SettingsCard>

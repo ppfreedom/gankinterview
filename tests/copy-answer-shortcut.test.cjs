@@ -445,7 +445,7 @@ test('copyAnswer supports completed fallback, round-2 isolation, round-1 fallbac
 test('useShortcutsStore merges copyAnswer onto persisted v5 shortcuts without bumping version', () => {
   const saved = new Map([
     [
-      'interview-coder-shortcuts',
+      'slack-shortcuts',
       JSON.stringify({
         state: {
           shortcuts: {

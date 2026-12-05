@@ -201,8 +201,8 @@ export const useShortcutsStore = create<ShortcutsStore>()(
       }
     }),
     {
-      // From before the rename to 识屏; a new key would lose everyone's bindings
-      name: 'interview-coder-shortcuts',
+      // From before the rename to Slack; a new key would lose everyone's bindings
+      name: 'slack-shortcuts',
       version: 5,
       migrate: (state: unknown, version: number) => {
         if (!isPersistedShortcutsState(state) || !state.shortcuts) return state as ShortcutsStore

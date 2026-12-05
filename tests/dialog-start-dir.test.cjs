@@ -62,7 +62,7 @@ test('the folder pickers open at the folder in use, the default one included', (
     assert.equal(dialogCalls.at(-1).defaultPath, path.join(root, 'pictures'))
 
     settings.conversationSaveDir = ''
-    fs.mkdirSync(path.join(root, 'documents', 'Shiping'), { recursive: true })
+    fs.mkdirSync(path.join(root, 'documents', 'Slack'), { recursive: true })
     await handlers.get('selectConversationDir')()
-    assert.equal(dialogCalls.at(-1).defaultPath, path.join(root, 'documents', 'Shiping'))
+    assert.equal(dialogCalls.at(-1).defaultPath, path.join(root, 'documents', 'Slack'))
   }))

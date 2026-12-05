@@ -1,7 +1,7 @@
 {
-  "name": "shiping",
+  "name": "slack",
   "version": "3.7.0",
-  "description": "识屏 Shiping：截屏 + AI 理解，屏幕上的内容截一下就有解答，听对话实时出提示；支持屏幕共享时隐身（效果因环境而异，请自行测试）",
+  "description": "Slack：屏幕上的内容截一下就有解答，听对话实时出提示",
   "main": "./out/main/index.js",
   "devEngines": {
     "packageManager": {
@@ -27,10 +27,10 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ooboqoo/shiping.git"
+    "url": "git+https://github.com/ppfreedom/gankinterview.git"
   },
   "keywords": [
-    "识屏",
+    "Slack",
     "截屏",
     "截图问答",
     "AI",
@@ -40,9 +40,9 @@
   "author": "Gavin Wang<ooboqoo@gmail.com>",
   "license": "CC BY-NC 4.0",
   "bugs": {
-    "url": "https://github.com/ooboqoo/shiping/issues"
+    "url": "https://github.com/ppfreedom/gankinterview/issues"
   },
-  "homepage": "https://github.com/ooboqoo/shiping#readme",
+  "homepage": "https://github.com/ppfreedom/gankinterview#readme",
   "dependencies": {
     "@ai-sdk/openai-compatible": "^1.0.10",
     "@electron-toolkit/preload": "^3.0.2",

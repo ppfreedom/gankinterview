@@ -79,7 +79,7 @@ function buildMenu(): Menu {
     },
     { label: '设置…', click: openSettings },
     { type: 'separator' },
-    { label: '退出识屏', click: () => app.quit() }
+    { label: '退出Slack', click: () => app.quit() }
   ])
 }
 
