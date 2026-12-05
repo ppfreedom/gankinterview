@@ -1,14 +1,17 @@
-// SCK 采集端：截一帧主显示器，统计目标色像素，并列出可共享窗口。
+// 采集端：分别用 ScreenCaptureKit 与老 CoreGraphics API 截同一帧，统计目标色像素。
 //
-// 判定逻辑很简单：victim 窗口铺满全屏纯洋红，如果截图里洋红像素仍然是满屏级别，
-// 说明窗口进入了捕获帧；如果接近 0，说明它被排除在捕获之外。
+// 判定逻辑：victim 窗口铺满主屏纯洋红。如果某种采集方式截到的画面里洋红像素接近 0，
+// 说明该方式把窗口排除了；如果仍然是满屏级别，说明该方式能看到窗口内容。
 //
-// 用 SCScreenshotManager 而不是 SCStream：两者都走 SCContentFilter，
-// 截图接口少一层帧回调，验证"是否被过滤"这个命题足够，出问题再换 SCStream 复核。
+// 这个对比就是整个验证的核心：同一个受保护窗口，在 SCK 和老 API 下可能得到完全相反的结论。
+// 历史上有人只用 screencapture（老 API）验证，就断言"内容保护有效"，结果在 SCK 采集方那里失效。
 
 #import <Cocoa/Cocoa.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
+#import <dlfcn.h>
+
+#pragma mark - 像素统计
 
 static NSUInteger countPixelsNearColor(CGImageRef image, uint8_t targetR, uint8_t targetG,
                                        uint8_t targetB, int tolerance)
@@ -45,23 +48,47 @@ static NSUInteger countPixelsNearColor(CGImageRef image, uint8_t targetR, uint8_
     return matched;
 }
 
-static void listWindows(void)
+static void reportImage(const char *tag, CGImageRef image, uint8_t r, uint8_t g, uint8_t b,
+                        int tolerance)
+{
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    NSUInteger matched = countPixelsNearColor(image, r, g, b, tolerance);
+    double ratio = (double)matched / (double)(width * height);
+    fprintf(stdout, "[%s] frame=%zux%zu matched=%lu ratio=%.4f verdict=%s\n", tag, width, height,
+            (unsigned long)matched, ratio, ratio > 0.05 ? "VISIBLE" : "HIDDEN");
+}
+
+static void saveImage(CGImageRef image, NSString *path)
+{
+    if (path == nil) {
+        return;
+    }
+    NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:image];
+    NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    [png writeToFile:path atomically:YES];
+    fprintf(stdout, "[save] %s\n", [path UTF8String]);
+}
+
+#pragma mark - 窗口列表
+
+// ScreenCaptureKit 视角：可共享窗口列表里有哪些窗口
+static void listShareableWindows(void)
 {
     dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
-    [SCShareableContent getShareableContentExcludingDesktopWindows:NO
-                                           onScreenWindowsOnly:NO
-                                             completionHandler:^(SCShareableContent *content,
-                                                                 NSError *error) {
+    [SCShareableContent
+        getShareableContentExcludingDesktopWindows:NO
+                              onScreenWindowsOnly:NO
+                                completionHandler:^(SCShareableContent *content, NSError *error) {
         if (error != nil) {
-            fprintf(stdout, "[list] getShareableContent failed: %s\n",
-                    [[error localizedDescription] UTF8String]);
+            fprintf(stdout, "[list-sck] failed: %s\n", [[error localizedDescription] UTF8String]);
             dispatch_semaphore_signal(semaphore);
             return;
         }
-        fprintf(stdout, "[list] displays=%lu windows=%lu\n",
+        fprintf(stdout, "[list-sck] displays=%lu windows=%lu\n",
                 (unsigned long)[content.displays count], (unsigned long)[content.windows count]);
         for (SCWindow *window in content.windows) {
-            fprintf(stdout, "[list] wnd=%u onScreen=%d app=%s bundle=%s title='%s'\n",
+            fprintf(stdout, "[list-sck] wnd=%u onScreen=%d app=%s bundle=%s title='%s'\n",
                     (unsigned int)window.windowID, window.isOnScreen ? 1 : 0,
                     [[[window owningApplication] applicationName] UTF8String] ?: "-",
                     [[[window owningApplication] bundleIdentifier] UTF8String] ?: "-",
@@ -72,18 +99,45 @@ static void listWindows(void)
     dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
 }
 
-static int captureOnce(NSString *outputPath, uint8_t targetR, uint8_t targetG, uint8_t targetB,
-                       int tolerance)
+// CoreGraphics 视角：连 sharingState 一起看，这是"窗口有没有声明自己不共享"的唯一公开来源
+static void listCGWindows(void)
+{
+    CFArrayRef windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID);
+    if (windows == NULL) {
+        fprintf(stdout, "[list-cg] unavailable\n");
+        return;
+    }
+    fprintf(stdout, "[list-cg] count=%ld\n", (long)CFArrayGetCount(windows));
+    for (NSDictionary *info in (__bridge NSArray *)windows) {
+        int layer = [info[(id)kCGWindowLayer] intValue];
+        if (layer < 20) {
+            continue;
+        }
+        fprintf(stdout,
+                "[list-cg] wnd=%d owner=%s name='%s' layer=%d alpha=%.2f onScreen=%d sharing=%d\n",
+                [info[(id)kCGWindowNumber] intValue],
+                [info[(id)kCGWindowOwnerName] UTF8String] ?: "-",
+                [info[(id)kCGWindowName] UTF8String] ?: "",
+                layer, [info[(id)kCGWindowAlpha] floatValue],
+                [info[(id)kCGWindowIsOnscreen] intValue],
+                [info[(id)kCGWindowSharingState] intValue]);
+    }
+    CFRelease(windows);
+}
+
+#pragma mark - ScreenCaptureKit 采集
+
+static int captureWithSCK(NSString *outputPath, uint8_t r, uint8_t g, uint8_t b, int tolerance)
 {
     __block int exitCode = 1;
     dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
 
-    [SCShareableContent getShareableContentExcludingDesktopWindows:NO
-                                           onScreenWindowsOnly:YES
-                                             completionHandler:^(SCShareableContent *content,
-                                                                 NSError *error) {
+    [SCShareableContent
+        getShareableContentExcludingDesktopWindows:NO
+                              onScreenWindowsOnly:YES
+                                completionHandler:^(SCShareableContent *content, NSError *error) {
         if (error != nil || [content.displays count] == 0) {
-            fprintf(stdout, "[capture] no display available: %s\n",
+            fprintf(stdout, "[sck] no display available: %s\n",
                     error ? [[error localizedDescription] UTF8String] : "empty display list");
             dispatch_semaphore_signal(semaphore);
             return;
@@ -103,39 +157,18 @@ static int captureOnce(NSString *outputPath, uint8_t targetR, uint8_t targetG, u
                                          configuration:configuration
                                      completionHandler:^(CGImageRef image, NSError *error) {
                 if (error != nil || image == NULL) {
-                    fprintf(stdout, "[capture] capture failed: %s\n",
+                    fprintf(stdout, "[sck] capture failed: %s\n",
                             error ? [[error localizedDescription] UTF8String] : "null image");
                     dispatch_semaphore_signal(semaphore);
                     return;
                 }
-
-                size_t width = CGImageGetWidth(image);
-                size_t height = CGImageGetHeight(image);
-                NSUInteger matched = countPixelsNearColor(image, targetR, targetG, targetB,
-                                                          tolerance);
-                double ratio = (double)matched / (double)(width * height);
-
-                fprintf(stdout, "[capture] frame=%zux%zu target=%02X%02X%02X tol=%d\n", width,
-                        height, targetR, targetG, targetB, tolerance);
-                fprintf(stdout, "[capture] matched=%lu ratio=%.4f\n", (unsigned long)matched,
-                        ratio);
-                // 阈值取 5%：窗口铺满全屏时正常会接近 100%，被排除时应当是 0。
-                fprintf(stdout, "[capture] verdict=%s\n",
-                        ratio > 0.05 ? "VISIBLE" : "HIDDEN");
-
-                if (outputPath != nil) {
-                    NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:image];
-                    NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG
-                                                       properties:@{}];
-                    [png writeToFile:outputPath atomically:YES];
-                    fprintf(stdout, "[capture] saved %s\n", [outputPath UTF8String]);
-                }
-
+                reportImage("sck", image, r, g, b, tolerance);
+                saveImage(image, outputPath);
                 exitCode = 0;
                 dispatch_semaphore_signal(semaphore);
             }];
         } else {
-            fprintf(stdout, "[capture] SCScreenshotManager requires macOS 14.0 or later\n");
+            fprintf(stdout, "[sck] SCScreenshotManager requires macOS 14.0 or later\n");
             dispatch_semaphore_signal(semaphore);
         }
     }];
@@ -143,6 +176,62 @@ static int captureOnce(NSString *outputPath, uint8_t targetR, uint8_t targetG, u
     dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC));
     return exitCode;
 }
+
+#pragma mark - 老 CoreGraphics 采集
+
+// CGWindowListCreateImage 与 CGDisplayCreateImage 在 macOS 15 SDK 里被标成 obsoleted，
+// 编译期直接报错，所以只能运行时 dlsym。能不能拿到符号本身就是一条结论。
+typedef CGImageRef (*WindowListCreateImageFn)(CGRect, CGWindowListOption, CGWindowID,
+                                              CGWindowImageOption);
+typedef CGImageRef (*DisplayCreateImageFn)(CGDirectDisplayID);
+
+static int captureWithLegacy(NSString *outputPath, uint8_t r, uint8_t g, uint8_t b, int tolerance)
+{
+    void *cg = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY);
+    if (cg == NULL) {
+        fprintf(stdout, "[legacy] CoreGraphics dlopen failed: %s\n", dlerror());
+        return 1;
+    }
+
+    WindowListCreateImageFn windowImage =
+        (WindowListCreateImageFn)dlsym(cg, "CGWindowListCreateImage");
+    DisplayCreateImageFn displayImage = (DisplayCreateImageFn)dlsym(cg, "CGDisplayCreateImage");
+    fprintf(stdout, "[legacy] CGWindowListCreateImage=%p CGDisplayCreateImage=%p\n",
+            (void *)windowImage, (void *)displayImage);
+
+    int exitCode = 0;
+    if (windowImage != NULL) {
+        CGImageRef image = windowImage(CGRectInfinite, kCGWindowListOptionOnScreenOnly,
+                                       kCGNullWindowID, kCGWindowImageDefault);
+        if (image != NULL) {
+            reportImage("legacy-windowlist", image, r, g, b, tolerance);
+            CGImageRelease(image);
+        } else {
+            fprintf(stdout, "[legacy-windowlist] null image\n");
+            exitCode = 1;
+        }
+    } else {
+        exitCode = 1;
+    }
+
+    if (displayImage != NULL) {
+        CGImageRef image = displayImage(CGMainDisplayID());
+        if (image != NULL) {
+            reportImage("legacy-display", image, r, g, b, tolerance);
+            saveImage(image, outputPath);
+            CGImageRelease(image);
+        } else {
+            fprintf(stdout, "[legacy-display] null image (permission or unsupported)\n");
+            exitCode = 1;
+        }
+    } else {
+        exitCode = 1;
+    }
+
+    return exitCode;
+}
+
+#pragma mark - 参数
 
 static uint8_t hexByte(NSString *hex, NSUInteger offset)
 {
@@ -158,6 +247,7 @@ int main(int argc, const char *argv[])
 {
     @autoreleasepool {
         NSString *expect = @"FF00FF";
+        NSString *engine = @"both";
         NSString *outputPath = nil;
         BOOL listOnly = NO;
         int tolerance = 40;
@@ -166,6 +256,8 @@ int main(int argc, const char *argv[])
             NSString *arg = [NSString stringWithUTF8String:argv[i]];
             if ([arg hasPrefix:@"--expect="]) {
                 expect = [[arg substringFromIndex:9] uppercaseString];
+            } else if ([arg hasPrefix:@"--engine="]) {
+                engine = [arg substringFromIndex:9];
             } else if ([arg hasPrefix:@"--out="]) {
                 outputPath = [arg substringFromIndex:6];
             } else if ([arg hasPrefix:@"--tolerance="]) {
@@ -175,13 +267,23 @@ int main(int argc, const char *argv[])
             }
         }
 
+        listShareableWindows();
+        listCGWindows();
         if (listOnly) {
-            listWindows();
             return 0;
         }
 
-        listWindows();
-        return captureOnce(outputPath, hexByte(expect, 0), hexByte(expect, 2), hexByte(expect, 4),
-                           tolerance);
+        uint8_t r = hexByte(expect, 0);
+        uint8_t g = hexByte(expect, 2);
+        uint8_t b = hexByte(expect, 4);
+        int result = 0;
+
+        if ([engine isEqualToString:@"sck"] || [engine isEqualToString:@"both"]) {
+            result |= captureWithSCK(outputPath, r, g, b, tolerance);
+        }
+        if ([engine isEqualToString:@"legacy"] || [engine isEqualToString:@"both"]) {
+            result |= captureWithLegacy(outputPath, r, g, b, tolerance);
+        }
+        return result;
     }
 }
