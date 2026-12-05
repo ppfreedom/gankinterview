@@ -1,0 +1,44 @@
+# 编译窗口捕获过滤验证工具，产出 universal 二进制供手工测试。
+# 不跑任何验证，只负责编译、签名、打包、上传。
+
+name: build-macos-capture-probe
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tools/macos-capture-probe/**'
+      - '.github/workflows/build-macos-capture-probe.yml'
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 编译 universal 二进制
+        working-directory: tools/macos-capture-probe
+        run: |
+          set -e
+          clang -fobjc-arc -O2 -arch arm64 -arch x86_64 \
+            -framework Cocoa -framework CoreGraphics -o victim victim.m
+          clang -fobjc-arc -O2 -arch arm64 -arch x86_64 \
+            -framework Cocoa -framework CoreGraphics \
+            -framework ScreenCaptureKit -framework CoreMedia -o capture capture.m
+          codesign --force --sign - victim capture
+          chmod +x victim capture
+          file victim capture
+          codesign -dv victim 2>&1 | head -5
+
+      - name: 打包
+        working-directory: tools/macos-capture-probe
+        run: |
+          zip -r capture-probe.zip victim capture README.md
+          unzip -l capture-probe.zip
+
+      - name: 上传
+        uses: actions/upload-artifact@v4
+        with:
+          name: capture-probe
+          path: tools/macos-capture-probe/capture-probe.zip
+          if-no-files-found: error
