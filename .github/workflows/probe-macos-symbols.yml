@@ -26,9 +26,15 @@ jobs:
 
       - name: 探测 SkyLight 符号
         run: |
-          cat > /tmp/probe.m <<'EOF'
+          cat > /tmp/probe_sky.m <<'EOF'
           #include <dlfcn.h>
           #include <stdio.h>
+
+          static void probe(void *handle, const char *symbols[], const char *tag) {
+            for (int i = 0; symbols[i] != NULL; i++) {
+              printf("[%s] %-40s -> %p\n", tag, symbols[i], dlsym(handle, symbols[i]));
+            }
+          }
 
           int main(void) {
             const char *paths[] = {
@@ -49,36 +55,64 @@ jobs:
               return 1;
             }
 
-            const char *symbols[] = {
+            const char *sky[] = {
               "CGSSetWindowCaptureExcludeShape",
               "SLSSetWindowCaptureExcludeShape",
+              "CGSSetWindowListCaptureExcludeShape",
               "CGSMainConnectionID",
               "CGSRegionCreateWithRect",
               "CGSRegionCreateWithRects",
+              "CGSRegionCreate",
+              "CGSRegionCreateWithPath",
+              "CGSRegionCreateEmpty",
+              "CGSNewRegionWithRect",
+              "CGSNewRegionWithRectList",
+              "CGSNewRegionWithData",
+              "CGSNewEmptyRegion",
+              "CGSUnionRegionWithRect",
+              "CGSUnionRegion",
+              "CGSGetRegionBounds",
+              "CGSRegionRelease",
               NULL,
             };
-            for (int i = 0; symbols[i] != NULL; i++) {
-              printf("%-40s -> %p\n", symbols[i], dlsym(handle, symbols[i]));
+            probe(handle, sky, "sky");
+
+            void *cg = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
+                              RTLD_LAZY);
+            if (cg != NULL) {
+              const char *regions[] = {
+                "CGRegionCreateWithRect",
+                "CGRegionCreateWithRects",
+                "CGRegionCreateEmpty",
+                "CGRegionCreateWithPath",
+                "CGRegionCreateUnion",
+                "CGRegionCreateIntersection",
+                "CGRegionGetBounds",
+                "CGRegionRelease",
+                "CGWindowListCreateImage",
+                "CGDisplayCreateImage",
+                "CGDisplayStreamCreate",
+                NULL,
+              };
+              probe(cg, regions, "cg");
+            } else {
+              printf("CoreGraphics dlopen failed: %s\n", dlerror());
             }
             return 0;
           }
           EOF
-          clang -O2 -o /tmp/probe /tmp/probe.m && /tmp/probe
+          clang -O2 -o /tmp/probe_sky /tmp/probe_sky.m && /tmp/probe_sky
 
-      - name: 探测 CoreGraphics 公开符号
+      - name: 列出 SkyLight 导出的 region 符号
         run: |
-          cat > /tmp/probe_cg.m <<'EOF'
-          #include <CoreGraphics/CoreGraphics.h>
-          #include <stdio.h>
-          int main(void) {
-            printf("CGWindowListCreateImage        -> %p\n", (void *)CGWindowListCreateImage);
-            printf("CGDisplayCreateImage           -> %p\n", (void *)CGDisplayCreateImage);
-            printf("CGWindowListCopyWindowInfo     -> %p\n", (void *)CGWindowListCopyWindowInfo);
-            printf("CGDisplayStreamCreate          -> %p\n", (void *)CGDisplayStreamCreate);
-            return 0;
-          }
-          EOF
-          clang -O2 -framework CoreGraphics -o /tmp/probe_cg /tmp/probe_cg.m && /tmp/probe_cg
+          LIB=/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight
+          if [ -f "$LIB" ]; then
+            nm -gU "$LIB" 2>/dev/null | grep -iE "Region|CaptureExclude" | head -60 || echo "nm failed"
+          else
+            echo "SkyLight not on disk (dyld shared cache), use dyld_info"
+            xcrun dyld_info -exports /System/Library/PrivateFrameworks/SkyLight.framework/SkyLight 2>/dev/null \
+              | grep -iE "Region|CaptureExclude" | head -60 || echo "dyld_info failed"
+          fi
 
       - name: 系统框架版本
         run: |
