@@ -1,82 +1,66 @@
 # macOS 窗口捕获过滤验证工具
 
-两个小程序，用来验证一个窗口能否在屏幕共享时被排除出捕获帧。
+回答两个问题：
 
-- `victim`：铺满主屏的纯洋红窗口，`--mode` 选择保护方式
-- `capture`：截一帧主屏，统计洋红像素占比，输出判定
+1. **同一个窗口，`setContentProtection(true)` 之后，老 CoreGraphics API 和 ScreenCaptureKit 分别看到什么？**
+2. **窗口的 `sharingState=0` 是否只是一条命令就能枚举出来的标记？**
 
-判定不需要人看：输出 `verdict=VISIBLE` 表示窗口出现在捕获帧里，`verdict=HIDDEN` 表示被过滤掉了。
+这两个问题决定了"内容保护"到底还算不算隐身手段。
 
-## 操作步骤
-
-### 1. 下载与解压
-
-从 Actions 页面对应 run 的 Artifacts 下载 `capture-probe.zip`，解压到一个空目录。
-
-浏览器下载会带上隔离属性，先去掉，否则系统会拦：
+## 一键运行
 
 ```bash
-cd <解压出来的目录>
 xattr -dr com.apple.quarantine .
-chmod +x victim capture
+chmod +x victim capture run-matrix.sh
+./run-matrix.sh
 ```
 
-### 2. 授权屏幕录制
-
-先跑一次基线，触发授权弹窗：
-
-```bash
-./victim --mode=none &
-sleep 3
-./capture --expect=FF00FF
-```
-
-第一次运行会弹"想要录制屏幕"。点允许。
-
-如果没弹窗或直接报错，去 **系统设置 → 隐私与安全性 → 屏幕录制**，把终端（Terminal 或 iTerm）
-勾上，然后**完全退出终端再重开**（不是关窗口，是退出 App）。权限对运行中的终端不生效。
-
-重跑上面的命令，应该输出：
+脚本会依次跑 7 个窗口状态，每种状态同时用 SCK 和老 API 截一次，输出形如：
 
 ```
-[capture] matched=<大数字> ratio=0.9xxx
-[capture] verdict=VISIBLE
+[sck]                frame=2560x1440 matched=3686400 ratio=1.0000 verdict=VISIBLE
+[legacy-windowlist]  frame=2560x1440 matched=0       ratio=0.0000 verdict=HIDDEN
 ```
 
-基线必须是 VISIBLE，否则说明 capture 没截到屏，后面所有结果都不作数。
+同一次运行里两种采集方式结论相反，就证明了老 API 的有效性不能推广到 SCK。
 
-### 3. 跑实验矩阵
+## 前置：授权屏幕录制
 
-每换一个模式，先把上一个 victim 结束掉（Ctrl-C 或 `kill %1`）。
+第一次运行会弹"想要录制屏幕"，点允许。没弹窗或者直接报错的话：
 
-| # | 命令 | 预期 |
-|---|---|---|
-| 1 | `./victim --mode=none` | VISIBLE（基线） |
-| 2 | `./victim --mode=sharing` | 15.4 以下 HIDDEN，15.4 以上 VISIBLE |
-| 3 | `./victim --mode=exclude` | 待测，核心命题 |
-| 4 | `./victim --mode=both` | 待测，验证叠加是否互相干扰 |
-| 5 | `./victim --mode=offscreen` | HIDDEN |
-| 6 | `./victim --mode=none --transparent` | VISIBLE |
-| 7 | `./victim --mode=exclude --transparent` | 待测，验证透明窗口渲染回归 |
+系统设置 → 隐私与安全性 → 屏幕录制 → 勾选终端（Terminal / iTerm）→ **完全退出终端再重开**（关窗口不算退出）。
 
-每次跑完截图会留在 `/tmp/exclude.png` 之类的位置，方便事后核对。
+授权对已经在运行的终端不生效，这一步最容易踩坑。
 
-### 4. 记录
+## 七个用例
 
-把每一项的 `matched`、`ratio`、`verdict` 记下来，连同 `sw_vers` 的输出一起发回来。
+| 用例 | 窗口状态 |
+|---|---|
+| `none` | 无保护，基线，必须 VISIBLE |
+| `sharing` | `setContentProtection(true)`，等价 `NSWindowSharingNone` |
+| `exclude` | 私有 API `CGSSetWindowCaptureExcludeShape` + `CGSNewRegionWithRect` |
+| `both` | 两者叠加 |
+| `offscreen` | 窗口移到所有显示器右侧 |
+| `transparent-none` | 透明窗口，无保护 |
+| `transparent-exclude` | 透明窗口 + 私有 API |
 
-还要注意 capture 打印的窗口列表，确认两件事：
+## 输出里要看的东西
 
-1. `--mode=exclude` 时，victim 的 windowID 是否仍出现在列表里
-2. `--mode=offscreen` 时，窗口是否还在列表里，`isOnScreen` 是 0 还是 1
+**每个用例的 verdict 行。** `sck` 开头的是 ScreenCaptureKit 的结果，`legacy-*` 开头的是老 API 的结果。
 
-## 可选：用真实会议软件复核
+**`[list-cg]` 段的 sharing 字段。** 这是 `kCGWindowSharingState`，`0` 表示窗口声明自己不共享。任何进程都能用 `CGWindowListCopyWindowInfo` 读到它，不需要任何权限。如果 `sharing` 模式下这一行是 `sharing=0`，而 `none` 模式下是 `sharing=1`，就说明这个保护手段同时留下了可枚举的标记。
 
-跑完第 3、4 项后，再用会议软件共享一次整屏，用眼睛看窗口在不在对方画面里。
-这一步比 capture 更接近真实采集方，但需要两台设备或一台设备加一个观看端。
+**`[list-sck]` 段里 victim 的窗口还在不在。** SCK 的可共享窗口列表和"能不能被截到"是两件事，分开记。
 
-## 说明
+**截图。** 存在 `shots/`，可以人眼确认窗口区域是黑块、桌面透出、还是原样。
 
-- 二进制是 universal（arm64 + x86_64），ad-hoc 签名，不含加固运行时
-- `victim` 使用两个私有符号：`CGSSetWindowCaptureExcludeShape` 和 `CGSNewRegionWithRect`
-- 私有符号在 macOS 15.8.2 与 26.7.2 上已确认存在，其它版本未验证
+## 对照实验：真实会议软件
+
+跑完脚本后，用会议软件（华为云会议 / QuickTime / 腾讯会议）共享一次整屏，看 victim 窗口在不在对方画面里。这一步比 `capture` 更接近真实采集方，但需要另一台设备看画面。
+
+## 二进制说明
+
+- universal（arm64 + x86_64），ad-hoc 签名
+- `victim` 使用私有符号 `CGSSetWindowCaptureExcludeShape` 与 `CGSNewRegionWithRect`
+- 老 API 通过 `dlsym` 调用，因为 macOS 15 SDK 已把它们标记为 `obsoleted`，无法直接编译
+- 符号可用性只在 macOS 15.8.2 与 26.7.2 上确认过
