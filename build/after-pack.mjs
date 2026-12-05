@@ -14,8 +14,8 @@
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 
-// SHA-1 of the "Interview Coder CN" certificate; a new one changes every user's TCC entry
-const CERT_SHA1 = 'CD7CAF3BDF9CE72B08E6141A7D186D1CCC9DDA3A'
+// SHA-1 of this fork's self-signed "Slack" certificate; a new one changes every user's TCC entry
+const CERT_SHA1 = 'B86B140C405B4246EC69E02CEE1CFC7941FAD6BF'
 
 function hasCertificate(keychain) {
   const args = ['find-identity', '-p', 'codesigning']

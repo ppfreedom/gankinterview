@@ -31,13 +31,40 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
+      # 自签证书：macOS 认「证书 + bundle id」这套身份，TCC 授权才能跨版本留下
+      - name: Import signing certificate
+        env:
+          P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 16)"
+          echo "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/codesign.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          # codesign 在 macOS 26 上只在钥匙串搜索列表里找身份，--keychain 也一样
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/codesign.p12" -k "$KEYCHAIN" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          rm "$RUNNER_TEMP/codesign.p12"
+          echo "MAC_SIGN_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+          security find-identity -p codesigning "$KEYCHAIN"
+
       - name: Type check and build
         run: npm run build
 
       - name: Package internal test DMG
         run: npx --no-install electron-builder --mac dmg --arm64 --publish never
-        env:
-          ALLOW_AD_HOC_MAC_SIGNING: '1'
+
+      # 自检：DR 必须是证书锚定，出现 cdhash 说明用了 ad-hoc，授权会随每次构建失效
+      - name: Verify signature
+        run: |
+          APP=$(find dist -maxdepth 2 -name '*.app' | head -1)
+          codesign --verify --deep --strict "$APP"
+          codesign -d -r- "$APP" 2>&1 | tee /tmp/dr.txt
+          ! grep -q cdhash /tmp/dr.txt
+          grep -q 'certificate leaf = H"b86b140c405b4246ec69e02cee1cfc7941fad6bf"' /tmp/dr.txt
 
       - name: Upload DMG
         uses: actions/upload-artifact@v7
