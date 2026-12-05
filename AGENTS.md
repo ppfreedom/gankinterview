@@ -187,6 +187,11 @@ relay/                       # 手机同步's relay + phone page: its own packag
 ├── server.mjs               # The public relay: `RELAY_KEY=… node server.mjs`
 ├── public/                  # The phone page (plain JS, vendored marked); also inlined into main with `?raw`
 └── README.md                # Deployment (Docker / Node), in Chinese
+
+build/                       # electron-builder build resources: app icons, tray art, after-pack.mjs (macOS signing)
+.github/workflows/build-mac.yml # The only build: macOS arm64 DMG on Actions, see CI and Building
+tests/                       # node:test unit tests, plus the Electron proxy driver
+LICENSE                      # CC BY-NC 4.0; keep it, it is the attribution to upstream
 ```
 
 ## Architecture
@@ -521,15 +526,16 @@ The app is a fork of 识屏 Shiping, presenting itself as Slack instead (name, i
 - No migration code: this is a fresh app, not an upgrade of Shiping or of the earlier 截屏解题助手
 - `README.md` and `docs/` are gitignored and kept locally, so a public clone shows only the code
 - Upstream's wiki and issue links stay in the help page; `auto-updater` and `publish` point at `ppfreedom/gankinterview`
-- The macOS build is ad-hoc signed (`ALLOW_AD_HOC_MAC_SIGNING=1` in CI) until a certificate exists here; see macOS Signing
+- The macOS build is signed with this fork's own self-signed certificate; see macOS Signing. `ALLOW_AD_HOC_MAC_SIGNING=1` still forces ad-hoc, for a quick local package
 
 ### macOS Signing
 
-`build/after-pack.mjs` signs the macOS app with a self-signed certificate (upstream's `Interview Coder CN`; SHA-1 in `CERT_SHA1`). electron-builder's own signing is off (`mac.identity: null`): it only takes a certificate macOS trusts:
+`build/after-pack.mjs` signs the macOS app with this fork's self-signed certificate (CN `Slack`; SHA-1 in `CERT_SHA1`). electron-builder's own signing is off (`mac.identity: null`): it only takes a certificate macOS trusts:
 
 - The signature is what makes system audio work, not only a Gatekeeper matter. Without one bound to the bundle (Electron's linker signature only), TCC identifies the app by its executable path when a helper asks on its behalf, so the audio service is refused the screen capture behind system audio while screenshots, taken in the main process, work (#104)
 - The certificate keeps the designated requirement (`identifier "com.tinyspeck.slackmacgap" and certificate root = H"…"`: a self-signed certificate is its own root) the same across releases, so a user grants 屏幕与系统音频录制 once. An ad-hoc signature would tie it to each build's hash. A new certificate or a new `appId` makes every user grant it again
-- CI imports the certificate from the `MAC_CERT_P12_BASE64` / `MAC_CERT_PASSWORD` secrets into a temporary keychain (`MAC_SIGN_KEYCHAIN`), which must be on the user search list: codesign on macOS 26 finds no identity elsewhere, `--keychain` or not. The build fails without the certificate; a local build without it is signed ad-hoc
+- CI imports the certificate from the `MAC_CERT_P12_BASE64` / `MAC_CERT_PASSWORD` secrets into a temporary keychain (`MAC_SIGN_KEYCHAIN`), which must be on the user search list: codesign on macOS 26 finds no identity elsewhere, `--keychain` or not. The signing step then verifies the designated requirement and fails the run without it
+- The `.p12` and its password stay out of the tree: local copy in `/workspace/gank-cert/`, the only copy CI needs in the repo secrets. A leaked private key cannot be revoked, only replaced; replacing the certificate means a new `.p12` base64 in `MAC_CERT_P12_BASE64`, a new `CERT_SHA1`, and every user grants 屏幕与系统音频录制 again
 - To see what TCC decides: `log stream --predicate 'subsystem == "com.apple.TCC" OR process == "replayd"'`, then `AUTHREQ_SUBJECT` / `AUTHREQ_RESULT` for the process in question
 
 ### Tray Icon
@@ -561,15 +567,29 @@ The app is a fork of 识屏 Shiping, presenting itself as Slack instead (name, i
 
 ## Development
 
+### CI and Building
+
+Anything anyone installs comes from GitHub Actions. The dev host is Linux: a local macOS package is slow and proves little, because electron-builder re-downloads the 121 MB darwin-arm64 Electron zip on every run and `codesign` does not exist there, so the app comes out unsigned. The runner is `macos-15` arm64, the architecture the app is for, and the whole job takes under two minutes.
+
+- `.github/workflows/build-mac.yml` runs on every push to `dev` or `main`, on pull requests to either, and on manual dispatch: `npm ci`, type check + bundle, import the signing certificate, package the DMG, verify the signature, upload `slack-mac-arm64-<run_number>` (kept 7 days); the download link sits at the bottom of the run page under Artifacts
+- The run fails when the signature is ad-hoc (a `cdhash` in the designated requirement) or the requirement lost `certificate root = H"b86b…"`. Fix the cause instead of loosening the check
+- Signing secrets are described under macOS Signing. They are repo secrets, so a fork or a local clone builds ad-hoc until the certificate is imported by hand
+- Run what the workflow does not tell you before pushing: `npm run typecheck`, `npm run lint`, `npm test` (seconds). One unit test, `mini-bar-shortcuts`, already fails on an untouched tree (`window.blur is not a function`): compare against the baseline before "fixing" it
+- `npm run test:proxy` drives the real Electron network stack; run it when touching `proxy.ts`, `stream.ts` or `thinking.ts`. It needs the Electron binary, which `npm install` fetches through `install-electron`; when that download fails, `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ npx install-electron`
+- Workflow edits: `actionlint .github/workflows/build-mac.yml`. `after-pack.mjs` edits: `node --check build/after-pack.mjs`
+- A local `--mac dmg` also needs the macOS-only optional dep `dmg-license`, which Linux does not install; locally prefer `npx electron-builder --mac zip --arm64` and let CI make the DMG
+- `npm run dev` stays local for UI work. `npm run build:mac` locally only when the workflow itself is broken and the packaging step must be watched
+- Commit code only: `.p12`, its password, `node_modules`/`out`/`dist` stay out, so the secrets remain the only place the key lives. A build step needing a secret the workflow does not already import is not worth adding
+
 ### Commands
 
 ```bash
 npm install          # Install dependencies; postinstall also downloads the Electron binary (`install-electron`: the electron package stopped doing it itself in 42)
 npm run dev          # Start in dev mode (electron-vite dev)
-npm run build        # Typecheck + build (electron-vite build)
+npm run build        # Typecheck + build (electron-vite build); the workflow runs this too
 npm test             # Unit tests (node:test, tests/*.test.cjs)
 npm run test:proxy   # Proxy checks against the real Electron network stack
-npm run build:mac    # Build macOS distributable
+npm run build:mac    # Local macOS package: slow and unsigned, see CI and Building
 npm run build:win    # Build Windows distributable
 npm run typecheck    # Run TypeScript type checking (node + web)
 npm run lint         # Run ESLint
