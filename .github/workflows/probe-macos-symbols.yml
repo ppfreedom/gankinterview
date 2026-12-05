@@ -1,0 +1,93 @@
+# 探测 macOS 系统私有符号在不同版本上的可用性，用于判断兼容性分支。
+# 结果只反映符号是否存在、能否 dlopen 到，不涉及任何具体功能验证。
+
+name: probe-macos-symbols
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/probe-macos-symbols.yml'
+
+jobs:
+  probe:
+    name: probe (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-latest]
+    steps:
+      - name: 打印环境
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+
+      - name: 探测 SkyLight 符号
+        run: |
+          cat > /tmp/probe.m <<'EOF'
+          #include <dlfcn.h>
+          #include <stdio.h>
+
+          int main(void) {
+            const char *paths[] = {
+              "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
+              "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight",
+              NULL,
+            };
+            void *handle = NULL;
+            for (int i = 0; paths[i] != NULL; i++) {
+              handle = dlopen(paths[i], RTLD_LAZY);
+              if (handle != NULL) {
+                printf("dlopen ok: %s\n", paths[i]);
+                break;
+              }
+              printf("dlopen failed: %s (%s)\n", paths[i], dlerror());
+            }
+            if (handle == NULL) {
+              return 1;
+            }
+
+            const char *symbols[] = {
+              "CGSSetWindowCaptureExcludeShape",
+              "SLSSetWindowCaptureExcludeShape",
+              "CGSMainConnectionID",
+              "CGSRegionCreateWithRect",
+              "CGSRegionCreateWithRects",
+              NULL,
+            };
+            for (int i = 0; symbols[i] != NULL; i++) {
+              printf("%-40s -> %p\n", symbols[i], dlsym(handle, symbols[i]));
+            }
+            return 0;
+          }
+          EOF
+          clang -O2 -o /tmp/probe /tmp/probe.m && /tmp/probe
+
+      - name: 探测 CoreGraphics 公开符号
+        run: |
+          cat > /tmp/probe_cg.m <<'EOF'
+          #include <CoreGraphics/CoreGraphics.h>
+          #include <stdio.h>
+          int main(void) {
+            printf("CGWindowListCreateImage        -> %p\n", (void *)CGWindowListCreateImage);
+            printf("CGDisplayCreateImage           -> %p\n", (void *)CGDisplayCreateImage);
+            printf("CGWindowListCopyWindowInfo     -> %p\n", (void *)CGWindowListCopyWindowInfo);
+            printf("CGDisplayStreamCreate          -> %p\n", (void *)CGDisplayStreamCreate);
+            return 0;
+          }
+          EOF
+          clang -O2 -framework CoreGraphics -o /tmp/probe_cg /tmp/probe_cg.m && /tmp/probe_cg
+
+      - name: 系统框架版本
+        run: |
+          for f in ScreenCaptureKit CoreGraphics AppKit; do
+            p="/System/Library/Frameworks/$f.framework/Versions/A/Resources/Info.plist"
+            if [ -f "$p" ]; then
+              v=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$p" 2>/dev/null || echo "?")
+              echo "$f = $v"
+            else
+              echo "$f = not found on disk"
+            fi
+          done
