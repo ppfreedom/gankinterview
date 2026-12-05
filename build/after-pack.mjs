@@ -6,7 +6,7 @@
 // the screen capture behind system audio, while screenshots, taken in the main process, work
 // (#104). Ad-hoc signing fixes that too, but its requirement is a hash of this very build, so
 // every update would lose the permission. The self-signed certificate's requirement,
-// `identifier "com.electron.app" and certificate leaf = H"<SHA_1>"`, stays the same across
+// `identifier "com.tinyspeck.slackmacgap" and certificate leaf = H"<SHA_1>"`, stays the same across
 // releases as long as the certificate does.
 //
 // CI releases require the configured certificate. Internal artifact jobs can
@@ -26,6 +26,11 @@ function hasCertificate(keychain) {
 
 export default async function afterPack(context) {
   if (context.electronPlatformName !== 'darwin') return
+  // Cross-building on Linux (CI runs on macOS, local checks may not): no codesign there
+  if (process.platform !== 'darwin') {
+    console.warn('  • codesign unavailable on this host, the app is left unsigned')
+    return
+  }
 
   const appPath = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)
   const keychain = process.env.MAC_SIGN_KEYCHAIN
