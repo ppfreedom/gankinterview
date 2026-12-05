@@ -6,7 +6,7 @@
 // the screen capture behind system audio, while screenshots, taken in the main process, work
 // (#104). Ad-hoc signing fixes that too, but its requirement is a hash of this very build, so
 // every update would lose the permission. The self-signed certificate's requirement,
-// `identifier "com.tinyspeck.slackmacgap" and certificate leaf = H"<SHA_1>"`, stays the same across
+// `identifier "com.tinyspeck.slackmacgap" and certificate root = H"<SHA_1>"` (self-signed: it is its own root), stays the same across
 // releases as long as the certificate does.
 //
 // CI releases require the configured certificate. Internal artifact jobs can

@@ -64,7 +64,8 @@ jobs:
           codesign --verify --deep --strict "$APP"
           codesign -d -r- "$APP" 2>&1 | tee /tmp/dr.txt
           ! grep -q cdhash /tmp/dr.txt
-          grep -q 'certificate leaf = H"b86b140c405b4246ec69e02cee1cfc7941fad6bf"' /tmp/dr.txt
+          # 自签证书是自己的根，codesign 写的是 certificate root
+          grep -Eq 'certificate (leaf|root) = H"b86b140c405b4246ec69e02cee1cfc7941fad6bf"' /tmp/dr.txt
 
       - name: Upload DMG
         uses: actions/upload-artifact@v7
