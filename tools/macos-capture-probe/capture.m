@@ -76,8 +76,8 @@ static void saveImage(CGImageRef image, NSString *path)
 
 #pragma mark - 窗口列表
 
-// ScreenCaptureKit 视角：可共享窗口列表里有哪些窗口
-static void listShareableWindows(void)
+// ScreenCaptureKit 视角：可共享窗口列表里有哪些窗口（只枚举非系统进程，避免刷屏）
+static void listShareableWindows(NSString *ownerFilter)
 {
     dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
     [SCShareableContent
@@ -93,7 +93,12 @@ static void listShareableWindows(void)
                 (unsigned long)[content.displays count], (unsigned long)[content.windows count]);
         for (SCWindow *window in content.windows) {
             NSString *appName = [[window owningApplication] applicationName] ?: @"";
-            if (![appName containsString:@"victim"]) {
+            if (appName.length == 0) {
+                continue;
+            }
+            if (ownerFilter != nil &&
+                [appName rangeOfString:ownerFilter options:NSCaseInsensitiveSearch].location ==
+                    NSNotFound) {
                 continue;
             }
             fprintf(stdout, "[list-sck] wnd=%u onScreen=%d app=%s title='%s'\n",
@@ -105,8 +110,8 @@ static void listShareableWindows(void)
     dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
 }
 
-// CoreGraphics 视角：连 sharingState 一起看，这是"窗口有没有声明自己不共享"的唯一公开来源
-static void listCGWindows(void)
+// CoreGraphics 视角：连 sharingState 和几何一起看。bounds 是为了把截图按窗口区域裁出来对比。
+static void listCGWindows(NSString *ownerFilter)
 {
     CFArrayRef windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID);
     if (windows == NULL) {
@@ -114,15 +119,29 @@ static void listCGWindows(void)
         return;
     }
     for (NSDictionary *info in (__bridge NSArray *)windows) {
-        NSString *owner = info[(id)kCGWindowOwnerName];
-        if (![owner isEqualToString:@"victim"]) {
+        int layer = [info[(id)kCGWindowLayer] intValue];
+        if (layer < 20) {
             continue;
         }
-        fprintf(stdout, "[list-cg] wnd=%d owner=%s layer=%d alpha=%.2f onScreen=%d sharing=%d\n",
-                [info[(id)kCGWindowNumber] intValue], [owner UTF8String],
-                [info[(id)kCGWindowLayer] intValue], [info[(id)kCGWindowAlpha] floatValue],
+        NSString *ownerName = info[(id)kCGWindowOwnerName] ?: @"";
+        if (ownerFilter != nil &&
+            [ownerName rangeOfString:ownerFilter options:NSCaseInsensitiveSearch].location ==
+                NSNotFound) {
+            continue;
+        }
+        NSDictionary *bounds = info[(id)kCGWindowBounds];
+        fprintf(stdout,
+                "[list-cg] wnd=%d owner=%s pid=%d layer=%d alpha=%.2f onScreen=%d sharing=%d "
+                "bounds=%.0f,%.0f,%.0f,%.0f name='%s'\n",
+                [info[(id)kCGWindowNumber] intValue],
+                [ownerName UTF8String],
+                [info[(id)kCGWindowOwnerPID] intValue], layer,
+                [info[(id)kCGWindowAlpha] floatValue],
                 [info[(id)kCGWindowIsOnscreen] intValue],
-                [info[(id)kCGWindowSharingState] intValue]);
+                [info[(id)kCGWindowSharingState] intValue],
+                [bounds[@"X"] doubleValue], [bounds[@"Y"] doubleValue],
+                [bounds[@"Width"] doubleValue], [bounds[@"Height"] doubleValue],
+                [info[(id)kCGWindowName] UTF8String] ?: "");
     }
     CFRelease(windows);
 }
@@ -360,6 +379,7 @@ int main(int argc, const char *argv[])
         NSString *expect = @"FF00FF";
         NSString *engine = @"both";
         NSString *outputPath = nil;
+        NSString *ownerFilter = nil;
         BOOL listOnly = NO;
         int tolerance = 40;
 
@@ -373,17 +393,18 @@ int main(int argc, const char *argv[])
                 outputPath = [arg substringFromIndex:6];
             } else if ([arg hasPrefix:@"--tolerance="]) {
                 tolerance = [[arg substringFromIndex:12] intValue];
+            } else if ([arg hasPrefix:@"--owner="]) {
+                ownerFilter = [arg substringFromIndex:8];
             } else if ([arg isEqualToString:@"--list"]) {
                 listOnly = YES;
             }
         }
 
-        listShareableWindows();
-        listCGWindows();
         if (listOnly) {
+            listShareableWindows(ownerFilter);
+            listCGWindows(ownerFilter);
             return 0;
         }
-
         uint8_t r = hexByte(expect, 0);
         uint8_t g = hexByte(expect, 2);
         uint8_t b = hexByte(expect, 4);
