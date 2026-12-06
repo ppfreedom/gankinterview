@@ -26,7 +26,7 @@ run_case() {
 
   ./capture --engine=both --expect=FF00FF --out="shots/${label}.png" 2>&1 \
     | tee "shots/capture_${label}.log" \
-    | grep -E '^\[(sck|stream|legacy-windowlist|legacy-display|list-cg|list-sck)\]'
+    | grep -E '^\[(sck|stream|cgstream|legacy-windowlist|legacy-display|list-cg|list-sck)\]'
 
   echo "--- victim 侧自报 ---"
   grep -E 'mode=|sharing|exclude|region|offscreen|SkyLight' "shots/victim_${label}.log" | head -8
