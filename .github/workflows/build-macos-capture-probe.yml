@@ -24,7 +24,8 @@ jobs:
             -framework Cocoa -framework CoreGraphics -o victim victim.m
           clang -fobjc-arc -O2 -arch arm64 -arch x86_64 \
             -framework Cocoa -framework CoreGraphics \
-            -framework ScreenCaptureKit -framework CoreMedia -o capture capture.m
+            -framework ScreenCaptureKit -framework CoreMedia \
+            -framework CoreVideo -framework CoreImage -o capture capture.m
           codesign --force --sign - victim capture
           chmod +x victim capture
           file victim capture
