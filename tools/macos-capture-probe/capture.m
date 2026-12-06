@@ -64,14 +64,36 @@ static void reportImage(const char *tag, CGImageRef image, uint8_t r, uint8_t g,
             (unsigned long)matched, ratio, ratio > 0.05 ? "VISIBLE" : "HIDDEN");
 }
 
+static void waitWithRunLoop(dispatch_semaphore_t semaphore, NSTimeInterval timeout)
+{
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
+    while ([deadline timeIntervalSinceNow] > 0) {
+        if (dispatch_semaphore_wait(semaphore, DISPATCH_TIME_NOW) == 0) {
+            return;
+        }
+        // 阻塞在信号量上会让投递到主队列的回调永远等不到，run loop 转起来才能收到
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                                 beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    }
+}
+
 static void saveImage(CGImageRef image, NSString *path)
 {
     if (path == nil) {
         return;
     }
+    // 之前用相对路径存图时目录不存在，writeToFile 静默失败，所以这里补建目录并回报结果
+    NSString *directory = [path stringByDeletingLastPathComponent];
+    if (directory.length > 0) {
+        [[NSFileManager defaultManager] createDirectoryAtPath:directory
+                                  withIntermediateDirectories:YES
+                                                   attributes:nil
+                                                        error:nil];
+    }
     NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:image];
     NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-    [png writeToFile:path atomically:YES];
+    BOOL ok = [png writeToFile:path atomically:YES];
+    fprintf(stdout, "[save] %s -> %s\n", [path UTF8String], ok ? "ok" : "FAILED");
 }
 
 #pragma mark - 窗口列表
@@ -107,7 +129,7 @@ static void listShareableWindows(NSString *ownerFilter)
         }
         dispatch_semaphore_signal(semaphore);
     }];
-    dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
+    waitWithRunLoop(semaphore, 10);
 }
 
 // CoreGraphics 视角：连 sharingState 和几何一起看。bounds 是为了把截图按窗口区域裁出来对比。
@@ -194,7 +216,7 @@ static int captureWithSCK(NSString *outputPath, uint8_t r, uint8_t g, uint8_t b,
         }
     }];
 
-    dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC));
+    waitWithRunLoop(semaphore, 20);
     return exitCode;
 }
 
@@ -202,9 +224,10 @@ static int captureWithSCK(NSString *outputPath, uint8_t r, uint8_t g, uint8_t b,
 
 // 会议软件的屏幕共享走的是 SCStream，不是 SCScreenshotManager。
 // 两者在 sharingType 上可能表现不同，所以必须单独验一条。
-@interface StreamFrameGrabber : NSObject <SCStreamOutput>
+@interface StreamFrameGrabber : NSObject <SCStreamOutput, SCStreamDelegate>
 @property (nonatomic, strong) dispatch_semaphore_t semaphore;
 @property (nonatomic) CGImageRef capturedImage;
+@property (nonatomic, strong) NSError *stopError;
 @end
 
 @implementation StreamFrameGrabber
@@ -237,73 +260,97 @@ static int captureWithSCK(NSString *outputPath, uint8_t r, uint8_t g, uint8_t b,
     }
 }
 
+- (void)stream:(SCStream *)stream didStopWithError:(NSError *)error
+{
+    self.stopError = error;
+    dispatch_semaphore_signal(self.semaphore);
+}
+
 @end
 
 static int captureWithStream(NSString *outputPath, uint8_t r, uint8_t g, uint8_t b, int tolerance)
 {
-    __block int exitCode = 1;
-    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    __block StreamFrameGrabber *grabber = nil;
+    __block SCStream *stream = nil;
+    __block BOOL failed = NO;
+    __block NSString *failure = nil;
 
-    [SCShareableContent
-        getShareableContentExcludingDesktopWindows:NO
-                              onScreenWindowsOnly:YES
-                                completionHandler:^(SCShareableContent *content, NSError *error) {
-        if (error != nil || [content.displays count] == 0) {
-            fprintf(stdout, "[stream] no display available: %s\n",
-                    error ? [[error localizedDescription] UTF8String] : "empty display list");
-            dispatch_semaphore_signal(done);
-            return;
-        }
-
-        SCDisplay *display = [content.displays firstObject];
-        SCContentFilter *filter =
-            [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
-        SCStreamConfiguration *configuration = [[SCStreamConfiguration alloc] init];
-        configuration.width = display.width;
-        configuration.height = display.height;
-        configuration.minimumFrameInterval = CMTimeMake(1, 5);
-        configuration.pixelFormat = kCVPixelFormatType_32BGRA;
-        configuration.showsCursor = NO;
-
-        StreamFrameGrabber *grabber = [[StreamFrameGrabber alloc] init];
-        dispatch_queue_t queue = dispatch_queue_create("probe.stream", DISPATCH_QUEUE_SERIAL);
-        SCStream *stream = [[SCStream alloc] initWithFilter:filter
-                                              configuration:configuration
-                                                   delegate:nil];
-        NSError *addError = nil;
-        [stream addStreamOutput:grabber
-                           type:SCStreamOutputTypeScreen
-             sampleHandlerQueue:queue
-                          error:&addError];
-        if (addError != nil) {
-            fprintf(stdout, "[stream] addStreamOutput failed: %s\n",
-                    [[addError localizedDescription] UTF8String]);
-            dispatch_semaphore_signal(done);
-            return;
-        }
-
-        [stream startCaptureWithCompletionHandler:^(NSError *startError) {
-            if (startError != nil) {
-                fprintf(stdout, "[stream] startCapture failed: %s\n",
-                        [[startError localizedDescription] UTF8String]);
-                dispatch_semaphore_signal(done);
+    // 所有 ScreenCaptureKit 调用都放主线程，主线程靠 run loop 空转等待。
+    // 之前用 dispatch_semaphore_wait 阻塞主线程，SCStream 的启动回调和首帧回调
+    // 都进不来，所以永远是 no frame。
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [SCShareableContent
+            getShareableContentExcludingDesktopWindows:NO
+                                  onScreenWindowsOnly:YES
+                                    completionHandler:^(SCShareableContent *content, NSError *error) {
+            if (error != nil || [content.displays count] == 0) {
+                failure = error ? [error localizedDescription] : @"empty display list";
+                failed = YES;
+                return;
             }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                SCDisplay *display = [content.displays firstObject];
+                SCContentFilter *filter =
+                    [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
+                SCStreamConfiguration *configuration = [[SCStreamConfiguration alloc] init];
+                configuration.width = display.width;
+                configuration.height = display.height;
+                configuration.minimumFrameInterval = CMTimeMake(1, 10);
+                configuration.pixelFormat = kCVPixelFormatType_32BGRA;
+                configuration.showsCursor = NO;
+
+                grabber = [[StreamFrameGrabber alloc] init];
+                dispatch_queue_t queue =
+                    dispatch_queue_create("probe.stream", DISPATCH_QUEUE_SERIAL);
+                stream = [[SCStream alloc] initWithFilter:filter
+                                           configuration:configuration
+                                                delegate:grabber];
+                NSError *addError = nil;
+                [stream addStreamOutput:grabber
+                                   type:SCStreamOutputTypeScreen
+                     sampleHandlerQueue:queue
+                                  error:&addError];
+                if (addError != nil) {
+                    failure = [addError localizedDescription];
+                    failed = YES;
+                    return;
+                }
+                [stream startCaptureWithCompletionHandler:^(NSError *startError) {
+                    if (startError != nil) {
+                        failure = [startError localizedDescription];
+                        failed = YES;
+                    } else {
+                        fprintf(stdout, "[stream] capture started\n");
+                    }
+                }];
+            });
         }];
+    });
 
-        if (dispatch_semaphore_wait(grabber.semaphore,
-                                    dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC)) == 0) {
-            reportImage("stream", grabber.capturedImage, r, g, b, tolerance);
-            saveImage(grabber.capturedImage, outputPath);
-            exitCode = 0;
-        } else {
-            fprintf(stdout, "[stream] no frame within 6s (permission or unsupported)\n");
-        }
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:12];
+    while (!failed && grabber.capturedImage == NULL && [deadline timeIntervalSinceNow] > 0) {
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                                 beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    }
 
-        [stream stopCaptureWithCompletionHandler:nil];
-        dispatch_semaphore_signal(done);
-    }];
+    int exitCode = 1;
+    if (grabber.capturedImage != NULL) {
+        reportImage("stream", grabber.capturedImage, r, g, b, tolerance);
+        saveImage(grabber.capturedImage, outputPath);
+        exitCode = 0;
+    } else if (failed) {
+        fprintf(stdout, "[stream] failed: %s\n", [failure UTF8String] ?: "unknown");
+    } else if (grabber.stopError != nil) {
+        fprintf(stdout, "[stream] stopped: %s\n",
+                [[grabber.stopError localizedDescription] UTF8String]);
+    } else {
+        fprintf(stdout, "[stream] no frame within 12s\n");
+    }
 
-    dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC));
+    [stream stopCaptureWithCompletionHandler:nil];
+    // 让 stop 的清理有机会在退出前跑完
+    [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                             beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.3]];
     return exitCode;
 }
 
