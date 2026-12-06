@@ -64,3 +64,33 @@ chmod +x victim capture run-matrix.sh
 - `victim` 使用私有符号 `CGSSetWindowCaptureExcludeShape` 与 `CGSNewRegionWithRect`
 - 老 API 通过 `dlsym` 调用，因为 macOS 15 SDK 已把它们标记为 `obsoleted`，无法直接编译
 - 符号可用性只在 macOS 15.8.2 与 26.7.2 上确认过
+
+## 验证自家产品
+
+同一套工具可以直接用来检查 gankinterview 自己的窗口。
+
+产品启动后，先看窗口状态：
+
+```bash
+# 打包版进程名是 GankInterview，npm run dev 下是 Electron
+./capture --list --owner=GankInterview
+./capture --list --owner=Electron
+```
+
+每个窗口会打印一行：
+
+```
+[list-cg] wnd=34 owner=GankInterview pid=1234 layer=1001 alpha=1.00 onScreen=1 sharing=0 bounds=0,25,1470,900 name=''
+```
+
+关注三列：`sharing`（0 表示该窗口声明自己不共享）、`bounds`（裁图用）、`layer`。
+
+再截一帧：
+
+```bash
+./capture --engine=both --out=shots/product.png
+```
+
+打开 PNG，按 `bounds` 把窗口区域裁出来，对比三种引擎的结果。
+
+注意产品主窗是透明的，SCK 截出来可能只有很淡的界面元素，肉眼判断不一定准。这种情况下以 `sharing` 和 `[list-sck]` 是否列出该窗口为准，截图只作为辅助。
