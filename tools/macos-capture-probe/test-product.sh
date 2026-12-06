@@ -12,7 +12,7 @@ set -u
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PROBE="$HERE/capture"
-APP="/Applications/Slack.app"
+APP="${APP_PATH:-/Applications/Slack.app}"
 DMG="${1:-}"
 
 mkdir -p "$HERE/shots"
@@ -22,9 +22,9 @@ if [ ! -x "$PROBE" ]; then
   exit 1
 fi
 
-if [ -d "$APP" ]; then
-  echo "警告：$APP 已存在。脚本会替换它。"
-  echo "      如果这是正版 Slack，先退出并手动确认。"
+# 只有确实要安装时才提示替换，已经装好的情况不该拦一道
+if [ -n "$DMG" ] && [ -d "$APP" ]; then
+  echo "警告：$APP 已存在，脚本会替换它。"
   printf "按回车继续，Ctrl-C 退出: "
   read -r _
 fi
@@ -65,6 +65,9 @@ fi
 
 if [ ! -d "$APP" ]; then
   echo "未找到 $APP"
+  echo "如果你的产品装在其他位置："
+  echo "  mdfind \"kMDItemCFBundleIdentifier == 'com.tinyspeck.slackmacgap'\""
+  echo "  APP_PATH=/找到的/Slack.app $0"
   exit 1
 fi
 
