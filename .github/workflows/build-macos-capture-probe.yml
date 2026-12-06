@@ -34,8 +34,8 @@ jobs:
       - name: 打包
         working-directory: tools/macos-capture-probe
         run: |
-          chmod +x run-matrix.sh
-          zip -r capture-probe.zip victim capture run-matrix.sh README.md
+          chmod +x run-matrix.sh test-product.sh
+          zip -r capture-probe.zip victim capture run-matrix.sh test-product.sh README.md
           unzip -l capture-probe.zip
 
       - name: 上传
