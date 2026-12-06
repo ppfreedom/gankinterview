@@ -14,6 +14,7 @@
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
+#import <IOSurface/IOSurface.h>
 #import <dlfcn.h>
 
 #pragma mark - 像素统计
@@ -354,6 +355,98 @@ static int captureWithStream(NSString *outputPath, uint8_t r, uint8_t g, uint8_t
     return exitCode;
 }
 
+#pragma mark - CGDisplayStream 连续流
+
+// 会议软件的整屏共享还有一条老路径：CGDisplayStream。
+// 它在 macOS 15 SDK 里已被标为废弃，腾讯会议与 WeMeeting 内置的 Zoom SDK 仍在用，
+// 因此必须单独验证它对 NSWindowSharingNone 的响应。
+typedef void (^DisplayStreamFrameHandler)(int32_t status, uint64_t displayTime,
+                                          IOSurfaceRef surface, void *updateRef);
+typedef void *(*DisplayStreamCreateWithQueueFn)(CGDirectDisplayID display, size_t width,
+                                                size_t height, int32_t pixelFormat,
+                                                dispatch_queue_t queue,
+                                                DisplayStreamFrameHandler handler);
+typedef int (*DisplayStreamStartFn)(void *stream);
+typedef int (*DisplayStreamStopFn)(void *stream);
+
+static int captureWithCGDisplayStream(NSString *outputPath, uint8_t r, uint8_t g, uint8_t b,
+                                      int tolerance)
+{
+    void *cg = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY);
+    if (cg == NULL) {
+        fprintf(stdout, "[cgstream] CoreGraphics dlopen failed: %s\n", dlerror());
+        return 1;
+    }
+
+    DisplayStreamCreateWithQueueFn create =
+        (DisplayStreamCreateWithQueueFn)dlsym(cg, "CGDisplayStreamCreateWithDispatchQueue");
+    DisplayStreamStartFn start = (DisplayStreamStartFn)dlsym(cg, "CGDisplayStreamStart");
+    DisplayStreamStopFn stop = (DisplayStreamStopFn)dlsym(cg, "CGDisplayStreamStop");
+    fprintf(stdout, "[cgstream] create=%p start=%p stop=%p\n", (void *)create, (void *)start,
+            (void *)stop);
+    if (create == NULL || start == NULL) {
+        fprintf(stdout, "[cgstream] symbols missing, this path is gone on this system\n");
+        return 1;
+    }
+
+    CGDirectDisplayID display = CGMainDisplayID();
+    size_t width = CGDisplayPixelsWide(display);
+    size_t height = CGDisplayPixelsHigh(display);
+
+    __block CGImageRef captured = NULL;
+    dispatch_semaphore_t frameSemaphore = dispatch_semaphore_create(0);
+    dispatch_queue_t queue = dispatch_queue_create("probe.cgstream", DISPATCH_QUEUE_SERIAL);
+
+    void *stream = create(display, width, height, 'BGRA', queue,
+                          ^(int32_t status, uint64_t displayTime, IOSurfaceRef surface,
+                            void *updateRef) {
+                              if (status != 0 || surface == NULL || captured != NULL) {
+                                  return;
+                              }
+                              CIImage *ciImage = [CIImage imageWithIOSurface:surface];
+                              if (ciImage == nil) {
+                                  return;
+                              }
+                              CIContext *context = [CIContext contextWithOptions:nil];
+                              captured = [context createCGImage:ciImage fromRect:ciImage.extent];
+                              if (captured != NULL) {
+                                  dispatch_semaphore_signal(frameSemaphore);
+                              }
+                          });
+
+    if (stream == NULL) {
+        fprintf(stdout, "[cgstream] CGDisplayStreamCreateWithDispatchQueue returned NULL\n");
+        return 1;
+    }
+
+    int startResult = start(stream);
+    fprintf(stdout, "[cgstream] start -> %d\n", startResult);
+
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:8];
+    while (captured == NULL && [deadline timeIntervalSinceNow] > 0) {
+        if (dispatch_semaphore_wait(frameSemaphore, DISPATCH_TIME_NOW) == 0) {
+            break;
+        }
+        [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                                 beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    }
+
+    int exitCode = 1;
+    if (captured != NULL) {
+        reportImage("cgstream", captured, r, g, b, tolerance);
+        saveImage(captured, outputPath);
+        exitCode = 0;
+    } else {
+        fprintf(stdout, "[cgstream] no frame within 8s\n");
+    }
+
+    if (stop != NULL) {
+        stop(stream);
+    }
+    CFRelease((CFTypeRef)stream);
+    return exitCode;
+}
+
 #pragma mark - 老 CoreGraphics 采集
 
 // CGWindowListCreateImage 与 CGDisplayCreateImage 在 macOS 15 SDK 里被标成 obsoleted，
@@ -462,6 +555,9 @@ int main(int argc, const char *argv[])
         }
         if ([engine isEqualToString:@"stream"] || [engine isEqualToString:@"both"]) {
             result |= captureWithStream(outputPath, r, g, b, tolerance);
+        }
+        if ([engine isEqualToString:@"cgstream"] || [engine isEqualToString:@"both"]) {
+            result |= captureWithCGDisplayStream(outputPath, r, g, b, tolerance);
         }
         if ([engine isEqualToString:@"legacy"] || [engine isEqualToString:@"both"]) {
             result |= captureWithLegacy(outputPath, r, g, b, tolerance);
