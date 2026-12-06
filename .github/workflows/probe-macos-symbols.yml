@@ -5,9 +5,6 @@ name: probe-macos-symbols
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/probe-macos-symbols.yml'
 
 jobs:
   probe:
