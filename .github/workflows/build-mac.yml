@@ -28,6 +28,11 @@ jobs:
           node-version: 22
           cache: npm
 
+      # 产物按版本号命名：package.json 的 version 是唯一来源，见 AGENTS.md 的「版本号」
+      - name: Read version
+        id: version
+        run: echo "value=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
+
       - name: Install locked dependencies
         run: npm ci
 
@@ -70,7 +75,7 @@ jobs:
       - name: Upload DMG
         uses: actions/upload-artifact@v7
         with:
-          name: slack-mac-arm64-${{ github.run_number }}
+          name: slack-mac-arm64-${{ steps.version.outputs.value }}
           path: dist/*.dmg
           if-no-files-found: error
           compression-level: 0
