@@ -579,7 +579,7 @@ The app is a fork of 识屏 Shiping, presenting itself as Slack instead (name, i
 
 Anything anyone installs comes from GitHub Actions. The dev host is Linux: a local macOS package is slow and proves little, because electron-builder re-downloads the 121 MB darwin-arm64 Electron zip on every run and `codesign` does not exist there, so the app comes out unsigned. The runner is `macos-15` arm64, the architecture the app is for, and the whole job takes under two minutes.
 
-- `.github/workflows/build-mac.yml` runs on every push to `dev` or `main`, on pull requests to either, and on manual dispatch: `npm ci`, type check + bundle, import the signing certificate, package the DMG, verify the signature, upload `slack-mac-arm64-<run_number>` (kept 7 days); the download link sits at the bottom of the run page under Artifacts
+- `.github/workflows/build-mac.yml` runs on every push to `dev` or `main`, on pull requests to either, and on manual dispatch: `npm ci`, type check + bundle, import the signing certificate, package the DMG, verify the signature, upload `slack-mac-arm64-<version>` (kept 7 days); the download link sits at the bottom of the run page under Artifacts
 - The run fails when the signature is ad-hoc (a `cdhash` in the designated requirement) or the requirement lost `certificate root = H"b86b…"`. Fix the cause instead of loosening the check
 - Signing secrets are described under macOS Signing. They are repo secrets, so a fork or a local clone builds ad-hoc until the certificate is imported by hand
 - Run what the workflow does not tell you before pushing: `npm run typecheck`, `npm run lint`, `npm test` (seconds). One unit test, `mini-bar-shortcuts`, already fails on an untouched tree (`window.blur is not a function`): compare against the baseline before "fixing" it
@@ -588,6 +588,14 @@ Anything anyone installs comes from GitHub Actions. The dev host is Linux: a loc
 - A local `--mac dmg` also needs the macOS-only optional dep `dmg-license`, which Linux does not install; locally prefer `npx electron-builder --mac zip --arm64` and let CI make the DMG
 - `npm run dev` stays local for UI work. `npm run build:mac` locally only when the workflow itself is broken and the packaging step must be watched
 - Commit code only: `.p12`, its password, `node_modules`/`out`/`dist` stay out, so the secrets remain the only place the key lives. A build step needing a secret the workflow does not already import is not worth adding
+
+### 版本号
+
+`package.json` 的 `version` is the only place a version is written. Everything else derives from it: `app.getVersion()` behind the `vX` in `AppHeader` and the help page's 简介, electron-builder's DMG file name (`${name}-${version}-${arch}-mac.dmg`), `Info.plist`, and the workflow's artifact name, which reads it with `node -p` before `npm ci` (`slack-mac-arm64-<version>`). Nothing else carries a version number, and no separate version file exists.
+
+Bump it in the same commit as the change it belongs to, never as a commit of its own: a `feat` raises the minor (`3.7.0` → `3.8.0`), a `fix` / `perf` / `patch` raises the patch (`3.7.0` → `3.7.1`), and `docs` / `ci` / `test` / `format` / `git` / `config` leave it alone. A build is identified by that version, so two builds of one version are the same release: re-running one gives an artifact of the same name, told apart by the run page.
+
+A version already packaged is spent: never lower it, and never reuse it for a different change, since a user comparing `vX` across two DMGs has nothing else to go on.
 
 ### Commands
 
