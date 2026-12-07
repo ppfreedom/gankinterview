@@ -169,9 +169,41 @@ static void listCGWindows(NSString *ownerFilter)
     CFRelease(windows);
 }
 
+#pragma mark - 采集源选择
+
+// 整屏采集用 display 过滤；窗口采集用 DesktopIndependentWindow，
+// 对应会议软件"共享某个窗口"的模式。后者是 Electron 文档警告里提到的那条路径。
+static SCContentFilter *makeFilter(SCShareableContent *content, BOOL windowSource,
+                                   NSString *ownerName)
+{
+    if (!windowSource) {
+        SCDisplay *display = [content.displays firstObject];
+        if (display == nil) {
+            return nil;
+        }
+        return [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
+    }
+
+    for (SCWindow *window in content.windows) {
+        NSString *appName = [[window owningApplication] applicationName] ?: @"";
+        if (ownerName != nil && [appName rangeOfString:ownerName].location == NSNotFound) {
+            continue;
+        }
+        if (@available(macOS 13.0, *)) {
+            fprintf(stdout, "[filter] window source: wnd=%u app=%s size=%.0fx%.0f\n",
+                    (unsigned int)window.windowID, [appName UTF8String], window.frame.size.width,
+                    window.frame.size.height);
+            return [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
+        }
+    }
+    fprintf(stdout, "[filter] no window matched owner=%s\n", [ownerName UTF8String] ?: "-");
+    return nil;
+}
+
 #pragma mark - ScreenCaptureKit 单帧截图
 
-static int captureWithSCK(NSString *outputPath, uint8_t r, uint8_t g, uint8_t b, int tolerance)
+static int captureWithSCK(NSString *outputPath, uint8_t r, uint8_t g, uint8_t b,
+                          int tolerance, BOOL windowSource, NSString *ownerName)
 {
     __block int exitCode = 1;
     dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
@@ -188,11 +220,14 @@ static int captureWithSCK(NSString *outputPath, uint8_t r, uint8_t g, uint8_t b,
         }
 
         SCDisplay *display = [content.displays firstObject];
-        SCContentFilter *filter =
-            [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
+        SCContentFilter *filter = makeFilter(content, windowSource, ownerName);
+        if (filter == nil) {
+            dispatch_semaphore_signal(semaphore);
+            return;
+        }
         SCStreamConfiguration *configuration = [[SCStreamConfiguration alloc] init];
-        configuration.width = display.width;
-        configuration.height = display.height;
+        configuration.width = windowSource ? (size_t)filter.contentRect.size.width : display.width;
+        configuration.height = windowSource ? (size_t)filter.contentRect.size.height : display.height;
         configuration.showsCursor = NO;
         configuration.capturesAudio = NO;
 
@@ -269,7 +304,8 @@ static int captureWithSCK(NSString *outputPath, uint8_t r, uint8_t g, uint8_t b,
 
 @end
 
-static int captureWithStream(NSString *outputPath, uint8_t r, uint8_t g, uint8_t b, int tolerance)
+static int captureWithStream(NSString *outputPath, uint8_t r, uint8_t g, uint8_t b,
+                            int tolerance, BOOL windowSource, NSString *ownerName)
 {
     __block StreamFrameGrabber *grabber = nil;
     __block SCStream *stream = nil;
@@ -291,11 +327,17 @@ static int captureWithStream(NSString *outputPath, uint8_t r, uint8_t g, uint8_t
             }
             dispatch_async(dispatch_get_main_queue(), ^{
                 SCDisplay *display = [content.displays firstObject];
-                SCContentFilter *filter =
-                    [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
+                SCContentFilter *filter = makeFilter(content, windowSource, ownerName);
+                if (filter == nil) {
+                    failure = @"no matching window";
+                    failed = YES;
+                    return;
+                }
                 SCStreamConfiguration *configuration = [[SCStreamConfiguration alloc] init];
-                configuration.width = display.width;
-                configuration.height = display.height;
+                configuration.width =
+                    windowSource ? (size_t)filter.contentRect.size.width : display.width;
+                configuration.height =
+                    windowSource ? (size_t)filter.contentRect.size.height : display.height;
                 configuration.minimumFrameInterval = CMTimeMake(1, 10);
                 configuration.pixelFormat = kCVPixelFormatType_32BGRA;
                 configuration.showsCursor = NO;
@@ -521,6 +563,7 @@ int main(int argc, const char *argv[])
         NSString *outputPath = nil;
         NSString *ownerFilter = nil;
         BOOL listOnly = NO;
+        BOOL windowSource = NO;
         int tolerance = 40;
 
         for (int i = 1; i < argc; i++) {
@@ -535,6 +578,8 @@ int main(int argc, const char *argv[])
                 tolerance = [[arg substringFromIndex:12] intValue];
             } else if ([arg hasPrefix:@"--owner="]) {
                 ownerFilter = [arg substringFromIndex:8];
+            } else if ([arg hasPrefix:@"--source="]) {
+                windowSource = [[arg substringFromIndex:9] isEqualToString:@"window"];
             } else if ([arg isEqualToString:@"--list"]) {
                 listOnly = YES;
             }
@@ -551,10 +596,11 @@ int main(int argc, const char *argv[])
         int result = 0;
 
         if ([engine isEqualToString:@"sck"] || [engine isEqualToString:@"both"]) {
-            result |= captureWithSCK(outputPath, r, g, b, tolerance);
+            result |= captureWithSCK(outputPath, r, g, b, tolerance, windowSource, ownerFilter);
         }
         if ([engine isEqualToString:@"stream"] || [engine isEqualToString:@"both"]) {
-            result |= captureWithStream(outputPath, r, g, b, tolerance);
+            result |= captureWithStream(outputPath, r, g, b, tolerance, windowSource,
+                                        ownerFilter);
         }
         if ([engine isEqualToString:@"cgstream"] || [engine isEqualToString:@"both"]) {
             result |= captureWithCGDisplayStream(outputPath, r, g, b, tolerance);
