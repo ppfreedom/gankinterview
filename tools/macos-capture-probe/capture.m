@@ -543,6 +543,57 @@ static int captureWithLegacy(NSString *outputPath, uint8_t r, uint8_t g, uint8_t
     return exitCode;
 }
 
+#pragma mark - 老 CoreGraphics 按窗口列表采集
+
+// CGWindowListCreateImageFromArray 与 CGWindowListCreateImage 在同一个 CoreGraphics 头文件里，
+// 内部都走 WindowServer 的窗口合成路径，区别只是后者可由调用方传一份窗口 ID 数组。
+// 华为 TUP 与 Huawei RTC 两个后端都用这个入口，所以单独验一条：
+// 把当前屏幕上的所有窗口 ID 交给它，看 sharing=0 的窗口会不会被排除。
+typedef CGImageRef (*WindowListCreateImageFromArrayFn)(CGRect, CFArrayRef, CGWindowImageOption);
+
+static int captureWithLegacyArray(NSString *outputPath, uint8_t r, uint8_t g, uint8_t b,
+                                  int tolerance)
+{
+    void *cg = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_LAZY);
+    if (cg == NULL) {
+        fprintf(stdout, "[legacy-array] CoreGraphics dlopen failed: %s\n", dlerror());
+        return 1;
+    }
+
+    WindowListCreateImageFromArrayFn fromArray =
+        (WindowListCreateImageFromArrayFn)dlsym(cg, "CGWindowListCreateImageFromArray");
+    fprintf(stdout, "[legacy-array] CGWindowListCreateImageFromArray=%p\n", (void *)fromArray);
+    if (fromArray == NULL) {
+        fprintf(stdout, "[legacy-array] symbol missing\n");
+        return 1;
+    }
+
+    CFArrayRef windowInfo = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly,
+                                                       kCGNullWindowID);
+    if (windowInfo == NULL) {
+        fprintf(stdout, "[legacy-array] CGWindowListCopyWindowInfo failed\n");
+        return 1;
+    }
+    NSMutableArray *windowIDs = [NSMutableArray array];
+    for (NSDictionary *entry in (__bridge NSArray *)windowInfo) {
+        [windowIDs addObject:@([entry[(id)kCGWindowNumber] intValue])];
+    }
+    CFRelease(windowInfo);
+    fprintf(stdout, "[legacy-array] window count=%lu\n", (unsigned long)windowIDs.count);
+
+    CGImageRef image = fromArray(CGRectInfinite, (__bridge CFArrayRef)windowIDs,
+                                 kCGWindowImageDefault);
+    if (image == NULL) {
+        fprintf(stdout, "[legacy-array] null image\n");
+        return 1;
+    }
+
+    reportImage("legacy-array", image, r, g, b, tolerance);
+    saveImage(image, outputPath);
+    CGImageRelease(image);
+    return 0;
+}
+
 #pragma mark - 参数
 
 static uint8_t hexByte(NSString *hex, NSUInteger offset)
@@ -607,6 +658,10 @@ int main(int argc, const char *argv[])
         if (!windowSource && ([engine isEqualToString:@"cgstream"] ||
                               [engine isEqualToString:@"both"])) {
             result |= captureWithCGDisplayStream(outputPath, r, g, b, tolerance);
+        }
+        if (!windowSource && ([engine isEqualToString:@"legacy-array"] ||
+                              [engine isEqualToString:@"both"])) {
+            result |= captureWithLegacyArray(outputPath, r, g, b, tolerance);
         }
         if (!windowSource && ([engine isEqualToString:@"legacy"] ||
                               [engine isEqualToString:@"both"])) {
