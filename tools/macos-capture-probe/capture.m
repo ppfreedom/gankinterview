@@ -574,20 +574,25 @@ static int captureWithLegacyArray(NSString *outputPath, uint8_t r, uint8_t g, ui
         fprintf(stdout, "[legacy-array] CGWindowListCopyWindowInfo failed\n");
         return 1;
     }
-    NSMutableArray *windowIDs = [NSMutableArray array];
+    // 这个 API 的 CFArray 直接存 CGWindowID 整数值，不是 NSNumber 对象指针。
+    // 之前用 NSNumber 数组传进去，取到的元素是指针而不是窗口号，结果一直 null image。
+    CFMutableArrayRef windowIDs = CFArrayCreateMutable(NULL, 0, NULL);
     for (NSDictionary *entry in (__bridge NSArray *)windowInfo) {
-        [windowIDs addObject:@([entry[(id)kCGWindowNumber] intValue])];
+        int windowID = [entry[(id)kCGWindowNumber] intValue];
+        if (windowID > 0) {
+            CFArrayAppendValue(windowIDs, (const void *)(uintptr_t)windowID);
+        }
     }
     CFRelease(windowInfo);
-    fprintf(stdout, "[legacy-array] window count=%lu\n", (unsigned long)windowIDs.count);
+    fprintf(stdout, "[legacy-array] window count=%ld\n", (long)CFArrayGetCount(windowIDs));
 
-    CGImageRef image = fromArray(CGRectInfinite, (__bridge CFArrayRef)windowIDs,
-                                 kCGWindowImageDefault);
+    CGImageRef image = fromArray(CGRectInfinite, windowIDs, kCGWindowImageDefault);
     if (image == NULL) {
         fprintf(stdout, "[legacy-array] null image\n");
         return 1;
     }
 
+    CFRelease(windowIDs);
     reportImage("legacy-array", image, r, g, b, tolerance);
     saveImage(image, outputPath);
     CGImageRelease(image);
