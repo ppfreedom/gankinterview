@@ -32,7 +32,7 @@ jobs:
         working-directory: tools/macos-capture-probe
         run: |
           chmod +x run-matrix.sh test-product.sh
-          zip -r capture-probe.zip victim capture run-matrix.sh test-product.sh README.md
+          zip -r capture-probe.zip victim capture run-matrix.sh run-window-matrix.sh test-product.sh README.md
           unzip -l capture-probe.zip
 
       - name: 上传
