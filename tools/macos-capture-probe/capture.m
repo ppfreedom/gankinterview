@@ -602,10 +602,14 @@ int main(int argc, const char *argv[])
             result |= captureWithStream(outputPath, r, g, b, tolerance, windowSource,
                                         ownerFilter);
         }
-        if ([engine isEqualToString:@"cgstream"] || [engine isEqualToString:@"both"]) {
+        // 窗口级模式下只有 SCK 的两条引擎能指定采集源；
+        // CGDisplayStream 与老 CoreGraphics 都是显示器级 API，跳过避免输出误导
+        if (!windowSource && ([engine isEqualToString:@"cgstream"] ||
+                              [engine isEqualToString:@"both"])) {
             result |= captureWithCGDisplayStream(outputPath, r, g, b, tolerance);
         }
-        if ([engine isEqualToString:@"legacy"] || [engine isEqualToString:@"both"]) {
+        if (!windowSource && ([engine isEqualToString:@"legacy"] ||
+                              [engine isEqualToString:@"both"])) {
             result |= captureWithLegacy(outputPath, r, g, b, tolerance);
         }
         return result;
